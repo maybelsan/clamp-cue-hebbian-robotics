@@ -62,6 +62,11 @@ GESTURES = {
         step(UP, via=[[0, -40, 0, 50, -62], [0, -40, 0, 50, -122], [0, -40, 0, 50, -62]], speed=FAST, grip=0.1),
         step(HOME, speed=FAST),
     ],
+    "wave": [
+        step(UP, speed=FAST, grip=0.9),
+        step(UP, via=[[0, -40, 0, 50, -60], [0, -40, 0, 50, -124], [0, -40, 0, 50, -60], [0, -40, 0, 50, -124], [0, -40, 0, 50, -92]], speed=FAST),
+        step(HOME, speed=FAST),
+    ],
     "sigh_droop": [
         step(DROOP, speed=0.6),
         step(HOME, speed=0.8),

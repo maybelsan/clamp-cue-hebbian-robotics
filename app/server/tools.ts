@@ -10,13 +10,39 @@ const MABEL = new URL(process.env.MABEL_URL || 'http://127.0.0.1:8080');
 const TASK_WAIT_MS = Number(process.env.BUDDY_TASK_WAIT_MS) || 2500; // longer tasks finish in the background
 const epoch = () => performance.timeOrigin + performance.now();
 
+const GESTURE_NAMES = [
+  'wave',
+  'nod_yes',
+  'shake_no',
+  'point_at_user',
+  'celebrate',
+  'look_around',
+  'sigh_droop',
+  'menacing_lean',
+  'idle_breathe',
+];
+
 export const toolDefinitions: FunctionTool[] = [
+  {
+    type: 'function',
+    name: 'gesture',
+    strict: true,
+    description:
+      'INSTANT expressive arm motion (~0.1 s to start). Use this for any simple body-language request: wave, nod, shake head, point at the user, celebrate, look around, sigh, lean in. ' +
+      'Prefer this over robot_task whenever no object needs to be moved.',
+    parameters: {
+      type: 'object',
+      properties: { name: { type: 'string', enum: GESTURE_NAMES } },
+      required: ['name'],
+      additionalProperties: false,
+    },
+  },
   {
     type: 'function',
     name: 'robot_task',
     strict: true,
     description:
-      'Ask the desk robot arm to physically do something on the desk, e.g. pass the water bottle or hand over a medication prop. ' +
+      'SLOW (20-40 s, the arm plans with its camera). Only for moving or handing over an object on the desk, e.g. pass the water bottle or hand over a medication prop. ' +
       'Hand-offs go to a fixed spot on the table, never to the face. Medication/allergen props are safety-checked first; ' +
       'if the result has ok:false, tell the user the reason (or roast_line) and do not retry.',
     parameters: {
@@ -230,7 +256,21 @@ export async function executeTool(
     else if (name === 'log_taken') result = await logTaken(args);
     else if (name === 'set_reminder') result = setReminder(args);
     else if (name === 'stop_robot') result = await director.stopRobot('tool');
-    else result = { ok: false, reason: `Unknown tool ${name.slice(0, 40)}.` };
+    else if (name === 'gesture') {
+      const g = String(args.name || '');
+      if (!GESTURE_NAMES.includes(g)) result = { ok: false, reason: `Unknown gesture ${g.slice(0, 30)}.` };
+      else if (director.taskRunning)
+        result = { ok: false, reason: 'The arm is busy with a task; say stop first.' };
+      else {
+        const r = await robot.gesture(g);
+        result = {
+          ok: r.ok,
+          gesture: g,
+          accepted_ms: r.acceptedMs,
+          ...(r.ok ? {} : { reason: r.error || 'rejected' }),
+        };
+      }
+    } else result = { ok: false, reason: `Unknown tool ${name.slice(0, 40)}.` };
   } catch (e) {
     result = { ok: false, reason: e instanceof Error ? e.message.slice(0, 200) : 'Tool failed.' };
   }
