@@ -45,6 +45,7 @@ from hebbian_rua.client.contract.server_api import (  # noqa: E402
 )
 from hebbian_rua.client.contract.server_api import ApproachDirection, GraspOrientation  # noqa: E402
 
+import keepout  # noqa: E402
 from gestures import GESTURES, HOME, look_pose  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -545,10 +546,18 @@ class Robot:
             # which on the real arm was 180 mm higher). Shorten the lateral part instead of changing height.
             scales = [1.0, 0.75, 0.5, 0.25] + ([0.0] if abs(d[2]) > 0.5 or abs(dyaw) > 1e-3 else [])
             cands = []
+            spots = load_spots()
+            blocked = None
             for sc in scales:
                 cx, cy, ca = lateral(sc)
+                why = keepout.violation(cx, cy, spots, PAN_OFFSET, from_xy=(p0[0], p0[1]))
+                if why:  # keep-out: shrink the step like the reach shrink, refuse only if nothing is left
+                    blocked = blocked or why
+                    continue
                 cap, cyaw = orient(ca)
                 cands.append((sc, cx, cy, cap, cyaw))
+            if not cands:
+                return 200, {"ok": False, "keep_out": True, "error": blocked, "from_mm": [round(v) for v in p0]}
             reach = await self._reachable([((cx, cy, z), cap, cyaw) for _, cx, cy, cap, cyaw in cands])
             pick = next((c for c, ok in zip(cands, reach) if ok), None)
             if pick is None:

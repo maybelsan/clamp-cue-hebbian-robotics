@@ -28,6 +28,7 @@ from hebbian_rua import RobotToolCall, RobotToolResult, RobotToolSpec, TaskOutco
 from hebbian_rua.client.contract.server_api import ArmMode, JobJointsGoal, JobMove  # noqa: E402
 from hebbian_rua.client.llm.openai import OpenAIRobotTools  # noqa: E402
 
+import keepout  # noqa: E402
 import overview_map as om  # noqa: E402  (robot/; no-op without robot/overview_calib.json)
 
 MODEL = os.environ.get("TASK_MODEL", "gpt-6.1-terra")
@@ -340,6 +341,12 @@ class CappedTools(AgentRobotTools):
         else:
             pick, c1 = clamp_mm(target("pick_mm", "pick_px"))
         place, c2 = clamp_mm(target("place_mm", "place_px"))
+        # Keep-out: KEEP*/LAPTOP*/PERSON* cylinders always; the user-side limit is waived only for taught spots
+        # (a supervising human placed HANDOFF there on purpose).
+        for pt, key in ((pick, "pick_spot"), (place, "place_spot")):
+            why = keepout.violation(pt[0], pt[1], spots, self.pan_offset_deg, exempt_user_side=bool(a.get(key)) and located is None)
+            if why:
+                raise ValueError(why)
         pref = a.get("jaw_yaw_degrees")
         yaws = ([float(pref)] if isinstance(pref, (int, float)) else []) + [y for y in YAWS if y != pref]
 
@@ -432,6 +439,12 @@ class CappedTools(AgentRobotTools):
 
     async def execute(self, calls: Sequence[RobotToolCall], wrap=None, *, expected_revision=None, expected_revisions=None):
         t = time.perf_counter()
+        spots_ko = load_spots(self.pan_offset_deg)
+        for c in calls:
+            if c.name == "run_job":
+                bad = next((w for p in keepout.positions_in(c.arguments) if (w := keepout.violation(p[0], p[1], spots_ko, self.pan_offset_deg))), None)
+                if bad:
+                    return [RobotToolResult(cc, bad, is_error=True, data=bad) for cc in calls]
         if not any(c.name in ("pick_and_place", "look_survey") for c in calls):
             capped = [replace(c, arguments=_cap_speed(c.arguments)) if c.name == "run_job" else c for c in calls]
             results = await super().execute(capped, wrap, expected_revision=expected_revision, expected_revisions=expected_revisions)
@@ -444,7 +457,7 @@ class CappedTools(AgentRobotTools):
                     try:
                         job, note = await self._plan_pick_and_place(c)
                     except Exception as e:
-                        job, note = None, f"pick_and_place arguments invalid: {e}"
+                        job, note = None, (str(e) if "too close" in str(e) else f"pick_and_place arguments invalid: {e}")
                     if job is None:
                         results.append(RobotToolResult(c, note, is_error=True, data=note))
                         continue
@@ -585,7 +598,7 @@ async def _run_task(client, arm: str, cameras: list[str], instruction: str, *, p
                 ("Here you go." if direct["place_spot"] == "HANDOFF" else "Put it back.")
                 + ("" if held or not done else " (I didn't feel anything in the gripper, check it.)")
                 if done
-                else f"Couldn't finish the move: {res.text[:200]}"
+                else (res.text[:200] if "too close" in res.text else f"Couldn't finish the move: {res.text[:200]}")
             )
             lifecycle.outcome = TaskOutcome("succeeded" if done else "failed")
             lifecycle.detail = summary
