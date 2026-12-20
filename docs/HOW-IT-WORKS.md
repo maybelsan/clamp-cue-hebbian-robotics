@@ -163,6 +163,20 @@ flowchart LR
 - Fiducials, auto-detected: ArUco `DICT_4X4_50` (ids 0-3 = C1-C4, 10 = `box_a`, 11 = `snack`; print with
   `--make-markers DIR`, A4 at 100 %, 40 mm) or Post-its (corners yellow, prop Post-it pink/blue on the prop's TOP).
   Avoid orange: the wooden table is HSV hue 18-19.
+- Marker dictionaries are tried in order: 4X4_50, 5X5_100, 6X6_250, APRILTAG_36h11, 25h9, 16h5 (12 ms per frame
+  for all six). The result lists every marker as `{dict, id, px}`. The corners are ids 0-3 of the first
+  dictionary that shows 3 or more of them (`corner_dict`).
+- Markers on a VERTICAL face (side of a cup or box): give the prop `mount: side`, `size_mm` (printed square), and
+  `radius_mm` (cup) or `depth_mm` (box). The marker's pose comes from its 4 corners (PnP with the camera recovered
+  from the table homography). For a cup, its corners lie on a chord `2r sin(s/2r)` that sits `r cos(s/2r)` in
+  front of the axis. ASSUMES the square is upright and the face is vertical: `face_tilt_deg` and `edge_tilt_deg`
+  report how far off it is. Synthetic test, box side: centre error mean 3.6 mm, max 18 mm.
+- The marker taped on the cup (14:10 frames) decodes in NO OpenCV dictionary (all 21 tried, including AprilTag,
+  inverted and 2x upscaled). Its light cells are hand-cut and not on a grid, and it bends round the cup.
+  `square: dark` finds such a square anyway (black quad with 1-8 light cells, which must land on the table near
+  the corners). It found the cup square in both live frames, plus one off-table false positive that the table
+  filter removes. Default prop `cup` uses it (60 mm, r 38 mm, 110 mm tall: guesses, measure them). Synthetic
+  hand-made square on a box side: mean 3.2 mm, max 14 mm.
 - One corner hidden behind a prop is fine: the known marker size still fixes the perspective (3 centres + 12 corners).
   If the size check fails, `ok` is false instead of a guess.
 - Synthetic test (`robot/test_fiducials.py`, random pinhole poses, props 0-80 mm tall), prop XY error:
