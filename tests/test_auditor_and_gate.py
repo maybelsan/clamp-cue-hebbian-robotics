@@ -263,3 +263,11 @@ def test_mouth_signal_detector_debounce_and_auditor_signal_gate() -> None:
     exec_ok, rec_ok = auditor.evaluate(with_sig, store.get_events(), store.get_rules())
     assert rec_ok.verdict == AuditVerdict.ALLOW
     assert exec_ok.action == ActionType.FEED_ASSIST
+
+
+def test_kaya_toast_and_tuna_sandwich_request_resolution_and_refs() -> None:
+    from deja_undo.main import _load_reference_images_b64, resolve_user_food_request
+
+    assert resolve_user_food_request("i want kaya toast") == "KAYA_TOAST"
+    assert resolve_user_food_request("I want tuna sandwich please") == "TUNA_SANDWICH"
+    assert len(_load_reference_images_b64()) == 2

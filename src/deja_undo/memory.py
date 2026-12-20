@@ -59,6 +59,11 @@ class MemoryStore:
                 max_count=4,
             ),
             SafetyRule(
+                rule_text="Max 4 TUNA_SANDWICH bites per session",
+                item_name="TUNA_SANDWICH",
+                max_count=4,
+            ),
+            SafetyRule(
                 rule_text="Never enter FORBIDDEN zone (hot red mug)",
                 forbidden_zone=Zone.FORBIDDEN,
             ),

@@ -7,6 +7,7 @@ import base64
 import json
 import os
 import time
+from pathlib import Path
 import cv2
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -19,21 +20,46 @@ from deja_undo.vision_gate import LocalVisionGate
 from deja_undo.voice import speak_roast
 
 
+ASSETS_DIR = Path(__file__).resolve().parents[2] / "assets"
+
 SYSTEM_PROMPT = """You are Gatekeep, a sassy, caring desk & caregiving guardian robot arm.
-Given a webcam frame, recent episodic memory, and active safety rules, return JSON:
+Given a reference photo of our table's bread boxes, the live webcam frame, recent episodic memory, active safety rules, and any user_request, return JSON:
 {
-  "observed_event": {"item_name": "KAYA_TOAST|MED_A|MED_B|ALLERGY_X|WATER|COFFEE|PHONE|...", "action": "taken|moved|hidden|idle", "location_zone": "ACTIVE|LOCKED|FORBIDDEN", "summary": "..."} | null,
+  "observed_event": {"item_name": "KAYA_TOAST|TUNA_SANDWICH|MED_A|MED_B|ALLERGY_X|WATER|COFFEE|PHONE|...", "action": "taken|moved|hidden|idle", "location_zone": "ACTIVE|LOCKED|FORBIDDEN", "summary": "..."} | null,
   "proposal": {
     "action": "none|block_item|deliver_item|handoff_snack|feed_assist|uncover_and_grab|emote",
-    "target_item": "KAYA_TOAST|MED_A|MED_B|ALLERGY_X|WATER|COFFEE|PHONE|...",
+    "target_item": "KAYA_TOAST|TUNA_SANDWICH|MED_A|MED_B|ALLERGY_X|WATER|COFFEE|PHONE|...",
     "target_zone": "ACTIVE|LOCKED|FORBIDDEN",
     "cover_item": null,
     "vlm_reason": "...",
-    "roast_line": "Short 1-sentence sassy/caring line (e.g. hydration reminder if lips look dry)"
+    "roast_line": "Short 1-sentence sassy/caring line"
   }
 }
-Identify kaya toast (golden/brown toasted bread slices or squares, with or without an open takeaway box) as KAYA_TOAST.
+Visual guide from reference photos:
+- KAYA_TOAST: golden-yellow toasted bread (with round kaya dip cup) or white box with 'kaya toast' yellow sticky note.
+- TUNA_SANDWICH: grilled striped panini/sandwich with tuna, lettuce & cucumber, or white box with 'tuna sandwich' yellow sticky note.
+If user_request asks for kaya toast, pick KAYA_TOAST; if it asks for tuna sandwich, pick TUNA_SANDWICH.
 """
+
+
+def resolve_user_food_request(user_request: str) -> str | None:
+    """Deterministically map user's spoken/typed food request to canonical item ID."""
+    q = user_request.lower()
+    if "kaya" in q or "toast" in q:
+        return "KAYA_TOAST"
+    if "tuna" in q or "sandwich" in q:
+        return "TUNA_SANDWICH"
+    return None
+
+
+def _load_reference_images_b64() -> list[str]:
+    """Load local reference photos (closed + open bread boxes) for 1-shot VLM grounding."""
+    refs: list[str] = []
+    for name in ("bread_boxes_open.jpg", "bread_boxes_closed.jpg"):
+        p = ASSETS_DIR / name
+        if p.exists():
+            refs.append(base64.b64encode(p.read_bytes()).decode("ascii"))
+    return refs
 
 
 def classify_frame(
@@ -41,26 +67,35 @@ def classify_frame(
     frame_bgr: cv2.typing.MatLike,
     history: list[EpisodicEvent],
     rules_text: list[str],
+    *,
+    user_request: str | None = None,
 ) -> tuple[EpisodicEvent | None, ProposedAction]:
     """Call OpenAI Vision only when LocalVisionGate triggers."""
     _, buf = cv2.imencode(".jpg", frame_bgr)
     b64 = base64.b64encode(buf.tobytes()).decode("ascii")
     context = {
+        "user_request": user_request,
+        "requested_item_hint": resolve_user_food_request(user_request or ""),
         "recent_memory": [e.model_dump(mode="json") for e in history[-8:]],
         "active_rules": rules_text,
     }
+    user_content: list[dict[str, object]] = [{"type": "text", "text": json.dumps(context)}]
+    for ref_b64 in _load_reference_images_b64():
+        user_content.append(
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:image/jpeg;base64,{ref_b64}", "detail": "low"},
+            }
+        )
+    user_content.append(
+        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}
+    )
     resp = client.chat.completions.create(
         model="gpt-4o-mini",
         response_format={"type": "json_object"},
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": json.dumps(context)},
-                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
-                ],
-            },
+            {"role": "user", "content": user_content},
         ],
     )
     data = json.loads(resp.choices[0].message.content or "{}")
