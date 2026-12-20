@@ -1,0 +1,10 @@
+check	verdict	evidence
+Original page	VERIFIED	136145a and local pre-edit page had sample data on read failure. No simulate controls.
+Baseline	VERIFIED	uv run --no-sync pytest -v -s -p no:cacheprovider • 7/7 including HTTP
+Guardian HTTP	VERIFIED	Local fresh process • A ALLOW → taken logged → A INTERVENE • B ALLOW • X BLOCK • forbidden B BLOCK
+Tutor rule parity	NOT VERIFIED	Local API after mode change allowed A repeat and X. Forbidden B still BLOCK. Antigravity must fix the auditor before any live use.
+Mode E2E	VERIFIED	Browser Guardian → Tutor, controls disabled → Guardian, controls restored
+Repeat after reload	VERIFIED	2026-12-20 SGT • MED_A ALLOW 11:13:47 • logged 11:13:48 • reload • B, X and zone controls • A INTERVENE 11:19:00 • HTTP delta 312.594 s
+Negative controls	VERIFIED	Browser X BLOCK, B forbidden BLOCK, typed log A rejected, Bring me B allowed. No console errors during connected sequence.
+Voice audio	NOT VERIFIED	Typed path tested. No microphone recording or speech playback test.
+Hardware and model	NOT VERIFIED	Simulation API only. No live OpenAI call, RUA job or motion attempted.

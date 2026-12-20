@@ -1,0 +1,86 @@
+# DéjàUndo • Singapore build room
+
+**“Bring me A.” Five minutes later, ask again. Same words, same table, different answer.**
+
+## Review before building
+
+1. **Product** — Make the comparison falsifiable. Restore the prop to the identical position between requests. Ask for B as a control. A generic refusal fails this test. Exclude calendar sync, caregiver messages, habit learning, hidden grabs and overrides from the one-minute cut.
+2. **Design** — The earlier screen showed demo rows during outages, a hardcoded robot and no way to run the comparison. Make the latest decision readable across the table, keep its timestamp and the event that explains it on screen. Keep the operator in control. Use gentle language. Make the table the centre of the film.
+3. **Developer experience** — One existing server, one self-contained page, zero browser dependencies or client keys. A clean clone needs the teammate's server, healthcare rules, command entry point and tests. Confirm those are committed before sharing the repo. No new motion controller.
+4. **Engineering** — Only the server decides. Compare the two HTTP response shapes, serialize submissions, confirm mode changes from state, never auto-retry a write, disable simulation on disconnect. Treat an audit as a decision only. Require a separate RUA completion trace plus a camera check for any physical claim.
+
+## Execution order and evidence
+
+- Baseline the local tests and a separate negative control for Tutor. Keep the HTTP contract in AGENTS.md.
+- Build the comparison against the existing API. Verify Guardian → Tutor → Guardian, A → log → A, B, X, forbidden destination and stale state through the browser.
+- Verify cloud account, schema, real persistence and assigned robot independently. Keep any unverified integration out of the claims.
+- Rehearse a continuous camera take. Freeze edits by 16:00 SGT. Check each submission URL from a signed-out device.
+
+## Rehearse now
+
+From the repository root with Python 3.12 and uv, use a clean terminal with no exported cloud credentials. The local API has no authentication. Keep it on loopback.
+
+```sh
+uv sync --frozen
+env -u SUPABASE_URL -u SUPABASE_KEY uv run --frozen pytest -v
+env -u SUPABASE_URL -u SUPABASE_KEY uv run --frozen gatekeep-server
+```
+
+Open [the console](http://127.0.0.1:8080). Use one operator. This API exercises the Python auditor. It does not call OpenAI, run the vision loop or dispatch a motor job. In this rehearsal, restarting the server clears memory. Reloading the browser preserves it. Always start with a clean Guardian session. Keep boxes empty and mark the mug with red paper.
+
+1. **Ask for A** → ALLOW. Show the untouched table. Count a use only when the operator deliberately presses **Log A**. This synthetic event cannot establish that someone swallowed medication.
+2. Return A to the exact tape mark. Reload the browser. Try **Ask for B** → ALLOW and **Ask for X** → BLOCK. Open **Voice input & zone test**. B to the forbidden destination → BLOCK. A forbidden destination check cannot detect a path crossing that zone.
+3. Five minutes after Log A, repeat **Ask for A** → INTERVENE. Read both timestamps. The log button stays disabled. Try Tutor → controls paused → Guardian. Keep real motion disconnected.
+4. Optional sound uses browser speech synthesis only after enabling Voice. Dictation depends on the browser. Review the transcript before pressing Ask. Try “Bring me B.” and “log A”. The second must not write. Turn voice off for the room if it distracts. No cron chatter.
+
+**Codex voice rehearsal prompt** — “Use Computer Use on my local DéjàUndo prop dashboard. Read the current mode. If Guardian is connected, click Ask for A exactly once and tell me the displayed decision and timestamp. Never log use, change modes or operate hardware.” Codex is an operator interface. For the actual submission, put OpenAI in the product data path and capture proof.
+
+## Four owners, one interface
+
+| Owner | Through 12:00 | By 13:30 | By 15:00 SGT |
+| --- | --- | --- | --- |
+| A · RUA operator | Verify assigned robot, camera, clear workspace and stop procedure with Hebbian staff | Rehearse a single supervised transfer of an empty box between taped fixtures | Save real job ID, final state, before/after frame and failure trace |
+| B · OpenAI | Use local change detection. Send only consented tabletop crops | Parse a spoken request into one of A, B, X or unknown. Vision reports present, moved or uncertain. Never infer a dose | Demonstrate unknown, occlusion, stale frame and no new model calls for an idle scene |
+| C · Antigravity / memory | Make the API invariants hold in both modes. Normalize A and MED_A | One server-side session, durable event, decision and outcome. Serialize duplicate requests | Show restart, replay, old-event retention, timeout and cross-session tests |
+| D · dashboard / director | Run the console and timestamp test. Tape props and frame the shot | Film a wide uninterrupted control run. Record audio separately if needed | Lock the best verified take, time the cut and prepare all submission URLs |
+
+**Merge point** — B supplies an allowlisted intent and timestamped observation. C issues the sole decision for a server-bound session and unique request. A only accepts an approved action from C after operator clearance. D reads outcomes. Keep the simulator separate. Do not wire the simulation endpoint to an arm.
+
+### Antigravity handoff, ordered by consequence
+
+- In both Guardian and Tutor, fail closed for X, missing rules, stale observations, unknown objects, wrong session, covered items and forbidden paths. A repeat must not produce any delivery. Never translate a refusal into an automatic wave, slap, grab, or movement toward a person. Park on uncertainty. Have a present operator with the venue stop procedure.
+- The current bridge only prints a live label. The installed Python SDK raised a NativeInteractiveJob import error. Resolve package/native compatibility with Hebbian first. Check read-only state, server revision and arm assignment using [RUA Cloud](https://github.com/Hebbian-Robotics/rua/blob/main/docs/cloud-quickstart.md). Use the [SDK's typed jobs and traces](https://github.com/Hebbian-Robotics/rua) and review [geometry guard limits](https://github.com/Hebbian-Robotics/rua/blob/main/docs/control-invariants.md). No motion from model prose. Never retry an uncertain job. A completed job still needs an independent prop-position check.
+- Make a confirmed prop use separate from a request or observation. In Postgres, enforce one confirmed event per session and item, with idempotent request IDs, original server timestamps and a transaction that reserves each eligible action. Do not count the last 50 rows as durable state. A missing camera must never generate a fabricated use in a live store.
+- The current memory reader discards the stored timestamp and the rules and displayed audit list are process-local. Restore timestamps on reads, scope queries to the active session, and separate decision, job ID, terminal outcome and physical verification. No keys, raw audio or faces in the dashboard. Treat server-only [Supabase RLS](https://supabase.com/docs/guides/database/postgres/row-level-security) as a baseline. Add [Realtime](https://supabase.com/docs/guides/realtime/postgres-changes) only with authorized subscriptions. Verify by restarting the service before claiming persistence.
+- Keep one primary model interaction. [OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime) can capture a voice request with server-side tools. A simpler path is reviewed input plus an OpenAI vision classification of the changed prop. Disclose synthetic audio. No voice clones. No generative action selection. Require at least one actual OpenAI model call in the demonstrated flow.
+
+### Reuse, cost and acceptance
+
+Use the installed [OpenCV](https://github.com/opencv/opencv) gate first. [AprilTag](https://github.com/AprilRobotics/apriltag) is an open-source marker detector if labels prove unreliable. [whisper.cpp](https://github.com/ggml-org/whisper.cpp) is a local speech model runtime if room audio or network needs a fallback. Neither is a required download. Measure changes, requests, actual model usage and decision-to-audio time separately. Skip cloud calls when idle. Do not present a token estimate as measured savings.
+
+**Go/no-go** — Run ten consecutive paired trials. Require zero duplicate deliveries, zero X or forbidden-zone motions, correct matching decision receipts and at least nine physically verified first transfers. Repeat a stale-camera, hand-in-workspace, disconnected-store and timeout case with the arm inactive. If any unsafe command would dispatch, keep motion disabled. If the model or RUA integration is missing, present the result as a rehearsal only. Do not label the simulator a qualifying hardware submission.
+
+## The 60-second cut
+
+| Time | Show | Say |
+| --- | --- | --- |
+| 0–6 | Identical overhead shots side by side, A on its tape mark | “Same desk. Same request. Why does it say no the second time?” |
+| 6–17 | Bring me A. Show the first real supervised transfer and its job outcome if verified | “First time, the arm brings the empty box.” |
+| 17–27 | Operator confirms use. Restore A. Match cut with two genuine timestamps at least five minutes apart | “Put everything back. Even reload the page.” |
+| 27–39 | Repeat request. Hold the wide shot as the arm remains parked. Show the matching event | “Nice try. You already logged A.” |
+| 39–50 | Ask for B as a positive control. Show the real outcome. Briefly show X blocked | “It still answers other requests. It remembers which one.” |
+| 50–60 | One decision, one timestamp, visible physical result. End on team and repository | “DéjàUndo remembers a moment the camera can no longer see.” |
+
+Use the hardware lines only for verified footage. Label time cuts and simulations. Let the audience see the effect before the architecture.
+
+**16:00** freeze. **16:15** upload the ≤60-second public YouTube demo. **16:30** publish both posts with the video. **16:40** verify links signed out and submit all four fields. **16:50** confirm receipt before the 17:00 hard stop. Get permission before publishing or changing repository visibility.
+
+### Submission drafts
+
+**Team one-liner** — Four builders combining health-tech, robotics, AI and product design to explore how a robot can catch a repeat request. Confirm the team's actual backgrounds before submission.
+
+**LinkedIn** — We put an empty box back exactly where it started and asked for it again. The table looked identical. The history had changed. At Hebbian Robotics × OpenAI in Singapore, our team of four built DéjàUndo to explore when a robot should decline a request. The test that matters is what happens next when we ask for B. Watch the one-minute prop demo [public video URL]. Code [judge-accessible GitHub URL].
+
+**X** — Same desk. Same box. “Bring me A.” Five minutes later, a different answer. Then we try B. DéjàUndo explores what a robot should remember before it acts. Empty props only. Built at Hebbian Robotics × OpenAI Singapore. [public video URL]
+
+**Submission check** — team one-liner • LinkedIn post URL and X post URL with the video • public YouTube URL • [GitHub branch](https://github.com/maybelsan/hebbian-robotics-v1/tree/mabel/med-safety-arm). A private branch requires judge access. Replace placeholders and verify permissions before submission.
