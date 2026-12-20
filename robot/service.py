@@ -46,7 +46,11 @@ from gestures import GESTURES, look_pose  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 log = logging.getLogger("robot")
-ARM = "arm"
+ARM = os.environ.get("RUA_ARM", "arm")
+# Real-arm adaptation (all default to sim behaviour):
+PAN_OFFSET = float(os.environ.get("GESTURE_PAN_OFFSET_DEG", "0"))  # rotate every pose so "forward" faces the user
+SPEED_SCALE = float(os.environ.get("GESTURE_SPEED_SCALE", "1"))  # e.g. 0.35 for first supervised real runs
+GESTURE_DENY = {g for g in os.environ.get("GESTURE_DENY", "").split(",") if g}  # e.g. table_slap until table height is checked
 
 
 def now_ms() -> float:
@@ -63,12 +67,13 @@ def build_job(steps) -> Job:
     out = []
     for s in steps:
         for i, j in enumerate([*s["via"], s["goal"]]):
+            j = [j[0] + PAN_OFFSET, *j[1:]]
             out.append(
                 JobStep(
                     arms={
                         ARM: JobMove(
                             goal=JobJointsGoal(joints=rad(j)),
-                            max_joint_speed=float(s["speed"]),
+                            max_joint_speed=float(s["speed"]) * SPEED_SCALE,
                             gripper_opening=s["grip"] if i == 0 else None,
                         )
                     }
@@ -106,7 +111,7 @@ class Robot:
         else:
             self.client = RuaClient(SIM_URL)
         c = self.client
-        await c.connect_to_robot("desk-buddy-robot-service", record=False)
+        await c.connect_to_robot("desk-buddy-robot-service", record=(TARGET == "cloud"))  # RUA Cloud requires recording
         arm = c.arm(ARM)
         st = await arm.state()
         if str(st.mode) not in ("holding", "moving", "ArmMode.holding", "ArmMode.moving"):
@@ -114,6 +119,9 @@ class Robot:
             log.info("enable -> completed=%s", getattr(r, "completed", r))
         t = time.perf_counter()
         for name, steps in GESTURES.items():
+            if name in GESTURE_DENY:
+                log.info("gesture %s disabled by GESTURE_DENY", name)
+                continue
             job = build_job(steps)
             out = await c.compile_job(job)
             if not isinstance(out, JobCompiled):
@@ -144,7 +152,7 @@ class Robot:
                 sess = await c.get_session()
                 state = getattr(getattr(sess, "phase", None), "state", None)
                 if sess is None or str(state).endswith("ended"):
-                    await c.connect_to_robot("desk-buddy-robot-service", record=False)
+                    await c.connect_to_robot("desk-buddy-robot-service", record=(TARGET == "cloud"))  # RUA Cloud requires recording
                     log.info("session re-joined")
                 if TARGET == "sim":
                     st = await c.arm(ARM).state()
