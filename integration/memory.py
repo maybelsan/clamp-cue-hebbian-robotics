@@ -250,7 +250,7 @@ def decide(c, row, rules, logged, command, event, now):
         return (
             "TRANSFER_RESERVED",
             "Container matched. Checking simulated transfer.",
-            "stage_snack",
+            "prepare_kaya" if command.get("prepare") else "stage_snack",
         )
     if kind == "focus":
         duration = command["minutes"]

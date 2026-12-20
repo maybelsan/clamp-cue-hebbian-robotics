@@ -13,6 +13,7 @@ import memory
 import sensors
 import snack
 import tray
+import lid
 from arm import SimArm
 from memory import HERE, Conflict, Invalid
 
@@ -69,6 +70,20 @@ def parse(path, data, bridge):
                 item="A",
                 observation=uid(data["observation"]),
             ),
+            None,
+        )
+    if path == "/api/prepare-kaya":
+        fields(data, "dip")
+        if type(data["dip"]) is not bool:
+            raise Invalid("Choose whether to dip the toast.")
+        return (
+            "user",
+            {
+                "kind": "stage_snack",
+                "item": "KAYA_TOAST",
+                "prepare": True,
+                "dip": data["dip"],
+            },
             None,
         )
     if path == "/api/snack":
@@ -167,11 +182,14 @@ class Desk(ThreadingHTTPServer):
                 self.signal(memory.snapshot()["round"])
             if result.get("gesture"):
                 try:
-                    evidence = (
-                        tray.transfer()
-                        if result["gesture"] == "stage_snack"
-                        else self.arm.run(result["gesture"])
-                    )
+                    if result["gesture"] == "prepare_kaya":
+                        evidence = lid.run(command["dip"])
+                    else:
+                        evidence = (
+                            tray.transfer()
+                            if result["gesture"] == "stage_snack"
+                            else self.arm.run(result["gesture"])
+                        )
                 except Exception:
                     evidence = {"status": "FAILED", "returned_home": False}
                 memory.outcome(result, evidence)

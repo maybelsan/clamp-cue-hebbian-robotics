@@ -428,6 +428,27 @@ class Contract(unittest.TestCase):
             self.post("round")
             self.rid = self.state()["round"]
 
+    def test_kaya_lid_pickup_and_optional_dip(self):
+        import lid
+
+        with self.assertRaisesRegex(ValueError, "outside the fixture"):
+            lid.run(offset=0.005)
+        with self.assertRaisesRegex(ValueError, "Toast missing"):
+            lid.run(toast_present=False)
+        for dip in (False, True):
+            self.post("snack-sample", item="TUNA_SANDWICH")
+            self.assertEqual(self.post("prepare-kaya", dip=dip)["verdict"], "CHECK")
+            self.post("snack-sample", item="KAYA_TOAST")
+            result = self.post("prepare-kaya", dip=dip)["outcome"]
+            self.assertTrue(result["arrived"] and result["gripper_retreated"])
+            self.assertEqual(result["dry_dip"], dip)
+            self.assertGreater(result["lid_deg"], 95)
+            self.assertLess(result["base_shift_mm"], 1)
+            self.assertLess(result["base_rotation_deg"], 1)
+            self.assertEqual(len(self.call("outcome")["outcomes"]), 1)
+            self.post("round")
+            self.rid = self.state()["round"]
+
     def test_printed_tags(self):
         tags = cv2.imdecode(
             np.frombuffer(sensors.sheet(), np.uint8), cv2.IMREAD_GRAYSCALE

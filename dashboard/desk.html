@@ -190,7 +190,13 @@ a{color:var(--green)}
 <section class="panel">
 <div class="heading"><h2>Bring my snack to the tray</h2><small>Simulation</small></div>
 <p class="muted">Choose a snack and scan its empty container. The label identifies the box. Only one transfer is allowed per round.</p>
+<section aria-label="Audience demo" style="margin:14px 0">
+<h3 style="margin:0">Audience demo · Simulation</h3>
+<p id="audienceLine" class="muted" role="status" aria-live="polite">Ask the audience: plain or dip? Their choice starts a fresh rehearsal and archives this round.</p>
+<div class="row"><button id="demoPlain">Audience chose plain</button><button id="demoDip">Audience chose dip</button><button id="demoReveal" hidden>Show tuna first</button><button id="demoDeliver" hidden>Swap to kaya and serve</button></div>
+</section>
 <div class="row"><select id="snackChoice" aria-label="Snack"><option value="KAYA_TOAST">Kaya toast</option><option value="TUNA_SANDWICH">Tuna sandwich</option></select><button id="snackSample">Scan sample label</button><button class="ask" id="snackBring">Bring to tray</button></div>
+<div class="row"><button id="prepareKaya">Open box and bring toast</button><label><input id="dipKaya" type="checkbox"> Optional dry dip</label></div>
 <p id="snackStatus" role="status" class="muted">Awaiting a label.</p>
 <p class="muted"><a href="/snack-labels.png" target="_blank" rel="noopener">Print container labels</a> or use “Scan a printed box label” for a camera frame.</p>
 <details><summary>Reference photos</summary>

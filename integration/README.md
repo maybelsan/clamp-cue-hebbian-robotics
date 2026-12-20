@@ -79,3 +79,7 @@ The only simulated motion is shake_no for a qualified distraction during focus. 
 ### Compatibility with Clamp memory
 
 The pinned ab1c196 detector imports Felix's own memory module. Its direct PostgREST network path is disabled and checked at startup. The shared service writes a single redacted row per event with the same item names, action, ACTIVE location and [Clamp] prefix expected by his module. Only a category and verdict enter the summary. Counts in the dashboard span rehearsals since midnight Singapore time. They never authorize a prop confirmation, and a distraction signal does not mean the user did anything wrong.
+
+### Simulate opening and preparing kaya toast
+
+Start a new round, scan the Kaya toast sample label, then select **Open box and bring toast**. Check **Optional dry dip** before pressing the button to include the cup. The local task simulation checks fixture movement, hinge angle, toast lift, stable tray release and gripper retreat. The dry dip checks a toast corner below a virtual surface. MuJoCo uses ideal gripper constraints, a clamped box and a modeled hinge stop. This does not validate SO-101 reach, real grasp forces, packaging or liquid.

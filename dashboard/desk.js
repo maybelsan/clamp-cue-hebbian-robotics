@@ -86,7 +86,15 @@ function speak(message) {
   window.speechSynthesis.cancel();
   window.speechSynthesis.speak(u);
 }
+let audience = null;
+const audienceControls = () => {
+  const stage = audience?.stage;
+  el("demoPlain").hidden = el("demoDip").hidden = Boolean(stage && stage !== "done" && stage !== "failed");
+  el("demoReveal").hidden = stage !== "tuna";
+  el("demoDeliver").hidden = stage !== "kaya";
+};
 function controls() {
+  audienceControls();
   for (const b of document.querySelectorAll("button,input,select"))
     b.disabled = !online || busy;
   el("voice").disabled ||=
@@ -105,6 +113,10 @@ function show(s) {
   const changed =
     lastSeen !== latest?.id + String(latest?.outcome?.status) || state?.round !== s.round || !online;
   const first = state?.round !== s.round || !online;
+  if (audience && audience.round !== s.round) {
+    audience = null;
+    el("audienceLine").textContent = "Ask the audience: plain or dip? Their choice starts a fresh rehearsal.";
+  }
   state = s;
   online = true;
   el("link").textContent = s.bridge
@@ -147,8 +159,8 @@ function show(s) {
   const verdict = top?.verdict || "READY";
   const explanation =
     (top?.verdict === "TRANSFER_RESERVED" && top.outcome
-      ? top.outcome.arrived && top.outcome.returned_home
-        ? "The box is in the simulated tray. The arm returned home."
+      ? top.outcome.arrived && (top.outcome.returned_home || top.outcome.gripper_retreated)
+        ? top.outcome.gripper_retreated ? "The toast is in the simulated tray. The gripper retreated." : "The box is in the simulated tray. The arm returned home."
         : "The transfer could not be verified."
       : top?.reason) ||
     "Show empty box A, then try a distraction before you confirm.";
@@ -160,9 +172,10 @@ function show(s) {
     top && ["A", "B", "X"].includes(top.item_name) ? top.item_name : "A";
   el("box").dataset.id = letter;
   el("letter").textContent = letter;
-  if (!first && latest && latest.id === top?.id) {
+  if (!audience && !first && latest && latest.id === top?.id) {
     if (latest.verdict === "TRANSFER_RESERVED") {
-      if (latest.outcome?.arrived && latest.outcome.returned_home) speak("Your snack box is ready in the simulated tray.");
+      if (latest.outcome?.arrived && latest.outcome.gripper_retreated) speak("Your kaya toast is ready in the simulated tray.");
+      else if (latest.outcome?.arrived && latest.outcome.returned_home) speak("Your snack box is ready in the simulated tray.");
       else if (latest.outcome) speak("I could not verify the transfer.");
     } else speak(explanation);
   }
@@ -213,7 +226,9 @@ function show(s) {
   const names = { KAYA_TOAST: "Kaya toast", TUNA_SANDWICH: "Tuna sandwich" };
   const receipt = transfer?.outcome;
   el("snackStatus").textContent = transfer
-    ? receipt?.arrived && receipt.returned_home
+    ? receipt?.arrived && receipt.gripper_retreated
+      ? `Kaya toast ready in the simulated tray. Lid opened ${receipt.lid_deg}°. Base moved ${receipt.base_shift_mm} mm. ${receipt.dry_dip ? "Dry dip verified." : ""}`
+      : receipt?.arrived && receipt.returned_home
       ? names[transfer.item_name] + " box ready in the simulated tray. Arm returned home."
       : receipt ? "Transfer could not be verified. Inspect the tray before restarting." : "Transfer reserved. Waiting for verification."
     : (denied && (!scanned || Date.parse(denied.created_at) >= Date.parse(scanned.created_at)) ? denied.reason : "") || (scanned && names[scanned.item_name] ? names[scanned.item_name] + " label verified." : "Awaiting a clear label.");
@@ -291,7 +306,54 @@ async function act(fn) {
   }
 }
 const send = (route, data) => act(() => api(route, data));
+function audienceLine(text, spoken = text) {
+  el("audienceLine").textContent = text;
+  if (spoken) speak(spoken);
+}
+function startAudience(dip) {
+  return act(async () => {
+    await api("round", {});
+    const fresh = await api("state");
+    audience = {stage: "tuna", round: fresh.round, dip};
+    audienceLine(dip ? "Dip it is. Show the tuna label first." : "Plain it is. Show the tuna label first.");
+  });
+}
+el("demoPlain").onclick = () => startAudience(false);
+el("demoDip").onclick = () => startAudience(true);
+el("demoReveal").onclick = () => act(async () => {
+  if (audience?.stage !== "tuna") return;
+  const sighting = await api("snack-sample", {item: "TUNA_SANDWICH"});
+  if (sighting.verdict !== "SNACK_SEEN") throw Error("Tuna label was not verified.");
+  const refused = await api("prepare-kaya", {dip: audience.dip});
+  if (refused.verdict !== "CHECK" || refused.outcome) {
+    audience.stage = "failed";
+    audienceLine("The label check did not behave as expected. Start a new rehearsal.");
+    return;
+  }
+  audience.stage = "kaya";
+  audienceLine("That’s tuna. Kaya is still on the menu. Swap to the kaya box.", "That’s tuna. Kaya is still on the menu.");
+});
+el("demoDeliver").onclick = () => act(async () => {
+  if (audience?.stage !== "kaya") return;
+  const sighting = await api("snack-sample", {item: "KAYA_TOAST"});
+  if (sighting.verdict !== "SNACK_SEEN") throw Error("Kaya label was not verified.");
+  audienceLine("Kaya verified. Checking the simulated lid, transfer and tray.", "");
+  const result = await api("prepare-kaya", {dip: audience.dip});
+  const outcome = result.outcome;
+  const verified = result.verdict === "TRANSFER_RESERVED" &&
+    outcome?.status === "SIMULATED" && outcome.arrived && outcome.gripper_retreated &&
+    outcome.dry_dip === audience.dip && outcome.lid_deg > 95 && outcome.base_shift_mm <= 1;
+  audience.stage = verified ? "done" : "failed";
+  if (!verified) {
+    audienceLine("Tray delivery couldn’t be verified. Check the rehearsal log before trying again.");
+    return;
+  }
+  const joke = audience.dip ? "Kaya toast with dip. Five-star service, zero thumbs." :
+    "Plain kaya toast. I’ll leave the drama to the tuna.";
+  audienceLine(`Tray verified · Lid ${outcome.lid_deg}° · Base shift ${outcome.base_shift_mm} mm · ${joke}`, joke);
+});
 el("snackSample").onclick = () => send("snack-sample", {item: el("snackChoice").value});
+el("prepareKaya").onclick = () => send("prepare-kaya", {dip: el("dipKaya").checked});
 el("snackBring").onclick = () => send("snack", {item: el("snackChoice").value});
 for (const b of document.querySelectorAll("[data-see]"))
   b.onclick = () =>
