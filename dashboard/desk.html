@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DéjàUndo · Desk Buddy</title>
+<meta name="desk-session" content="__SESSION__">
+<script src="/desk.js" defer></script>
+<link rel="icon" href="data:,">
+<style>
+:root{--ink:#132d2c;--mute:#516361;--paper:#f5f5f0;--line:#d9dfd8;--lime:#dcfc7a;--green:#006954;--amber:#966000;--red:#982d22}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+h1,h2,p,ol{margin:0}h2{font-size:19px;letter-spacing:-.6px}
+button,input{font:inherit;color:inherit}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:600;cursor:pointer;background:white;border:1px solid var(--line);border-radius:12px;min-height:46px;padding:9px 16px;transition:background-color .15s}
+button:hover:enabled{background:#edf3ed;border-color:#82918e}
+button:disabled,input:disabled{cursor:default;opacity:.55}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #077cbb;outline-offset:3px}
+main,header{width:min(1180px,94%);margin:auto}
+header,.row,.brand,nav,.connection,footer,.heading{display:flex;align-items:center;gap:12px}
+header,footer,.heading{justify-content:space-between}
+header{padding:22px 0;flex-wrap:wrap}
+.brand{font-size:25px;font-weight:730;letter-spacing:-1.4px;gap:9px}
+.logo{width:36px;height:36px}
+nav{padding:4px;gap:2px;border:1px solid var(--line);border-radius:14px;background:#e8ebe5}
+nav button{background:transparent;min-height:38px;padding:6px 16px;border:0;font-size:14px;border-radius:10px}
+nav button[aria-pressed=true]{background:white;box-shadow:0 1px 4px #142c2719;opacity:1}
+.connection{font-size:13px;font-weight:550;color:var(--mute);gap:8px}
+#dot{height:9px;width:9px;border-radius:50%;background:var(--amber)}
+#dot.online{background:#168264;box-shadow:0 0 0 4px #d9ecdf}
+#warning{padding:14px 18px;margin-bottom:15px;background:#fff0d9;border:1px solid #edce99;color:#693a07;border-radius:14px}
+#warning:empty{display:none}
+.hero{position:relative;overflow:hidden;isolation:isolate;color:white;border-radius:24px;background:radial-gradient(ellipse 65% 155% at 92% 90%,#30665f,transparent),#103533;min-height:272px;padding:34px 38px;display:flex;flex-direction:column;justify-content:center;align-items:start}
+.hero:before{content:"";position:absolute;inset:0;background:radial-gradient(#ccedd32e .9px,transparent 1px) 0 0/16px 16px;mask-image:linear-gradient(90deg,transparent 40%,black);z-index:-2}
+#drawing{width:43%;height:100%;position:absolute;right:2%;bottom:0;z-index:-1}
+.kicker,time,.tag{font:600 12px/1.4 ui-monospace,"SF Mono",monospace;letter-spacing:1.2px;text-transform:uppercase}
+#badge{padding:6px 11px;border-radius:7px;background:var(--lime);color:#162f25}
+.hero[data-tone=INTERVENE] #badge{background:#ffcb70}.hero[data-tone=BLOCK] #badge{background:#ffab96}
+.hero .kicker{color:#d2e3da;font-size:11px}
+.hero h1{font-size:clamp(38px,4.6vw,66px);line-height:1.05;font-weight:590;letter-spacing:-.055em;margin:22px 0 12px;max-width:61%;overflow-wrap:anywhere}
+#explain{font-size:17px;color:#dceae4;max-width:54%;min-height:2.9em}
+.layout{display:grid;grid-template-columns:1.04fr 1fr;gap:18px;margin:18px 0}
+.panel{padding:24px;border-radius:20px;background:white;border:1px solid var(--line);min-width:0}
+.muted,small,footer{color:var(--mute);font-size:13px}
+#sound{min-height:36px;font-size:13px;padding:5px 11px;border-radius:20px}
+#sound[aria-pressed=true]{background:var(--lime)}
+.prop{display:grid;grid-template-columns:44px minmax(0,1fr) auto auto;align-items:center;gap:10px;border-bottom:1px solid #e4e9e4;padding:13px 0}
+.tile{width:42px;height:42px;display:grid;place-items:center;font-size:21px;font-weight:700;letter-spacing:-1px;border-radius:12px;background:#e3f3bf;color:#284518}
+#box[data-id=B] path:nth-child(1){fill:#edf2ff}#box[data-id=B] path:nth-child(2){fill:#7fa5d2}#box[data-id=B] path:nth-child(3){fill:#bad8ff}
+#box[data-id=X] path:nth-child(1){fill:#ffe1d8}#box[data-id=X] path:nth-child(2){fill:#c56953}#box[data-id=X] path:nth-child(3){fill:#ffae9a}
+.b{background:#dbe8ff;color:#204a7f}.x{background:#ffded4;color:#943727}
+.prop button{font-size:14px;padding:8px 14px}
+.prop small,.entry small{display:block;margin-top:2px}
+.ask,form button{background:var(--ink);color:white;border-color:transparent}
+.ask:hover:enabled,form button:hover:enabled{background:#225451}
+#zone{grid-column:3/5}
+form{display:flex;gap:7px;margin:12px 0 4px}
+input{min-width:0;flex:1;border-radius:11px;border:1px solid #a7b4af;background:transparent;padding:10px 12px;font-size:16px}
+#voice{padding:8px;font-size:13px}
+summary{cursor:pointer;font-weight:600;padding:14px 0 6px}
+#history{list-style:none;padding:0;margin:10px 0 0;max-height:350px;overflow:auto}
+.entry{display:grid;align-items:center;grid-template-columns:auto 1fr auto;gap:12px;border-bottom:1px solid #e4e9e4;padding:12px 0;overflow-wrap:anywhere}
+.entry:last-child{border:0}
+time{letter-spacing:0;color:var(--mute);font-size:12px;font-weight:500}
+.tag{font-size:10px;letter-spacing:.6px;padding:5px 8px;border-radius:6px;background:#edf1ee;color:#345}
+.ALLOW{color:#08614b;background:#dcf5eb}.BLOCK{color:var(--red);background:#ffe3db}.INTERVENE{color:#774100;background:#fff0cc}
+.empty{text-align:center;color:var(--mute);padding:48px 12px 40px}
+.empty svg{display:block;margin:0 auto 14px;width:54px}
+.empty b{display:block;font-size:18px;color:var(--ink);letter-spacing:-.5px;margin-bottom:5px}
+#rules{margin:5px 0 0;padding-left:18px;color:var(--mute);font-size:14px}
+#feedback{font-size:14px;color:var(--green);margin-top:8px}
+footer{padding-bottom:22px;flex-wrap:wrap;font-size:12px}
+[hidden]{display:none!important}
+@media(max-width:980px){.layout{grid-template-columns:1fr}.hero{padding:28px;min-height:230px}.hero h1{max-width:60%}.panel{padding:20px}#explain{font-size:16px}.hero .kicker{font-size:10px}}
+@media(max-width:640px){main,header{width:92%}header{padding:14px 0}.brand{font-size:22px}.logo{width:30px;height:30px}.connection{font-size:12px}nav{width:100%}nav button{flex:1}.hero{padding:22px;min-height:210px;border-radius:18px}#drawing{display:none}.hero h1,#explain{max-width:100%}.hero h1{font-size:38px}.layout{gap:12px;margin:12px 0}.row{flex-wrap:wrap;gap:8px}.panel{padding:16px}.prop{gap:7px;grid-template-columns:36px 1fr auto auto}.prop button{padding:8px 11px}.prop b{font-size:14px}.tile{height:35px;width:35px}.entry{grid-template-columns:1fr auto;gap:4px 8px}.entry time{grid-column:1/3}.entry small{font-size:12px}form{flex-wrap:wrap}input{flex-basis:100%}form button{flex:1}footer{gap:5px}h2{font-size:18px}}
+@media(max-width:390px){.prop{grid-template-columns:36px 1fr 1fr}.prop>div{grid-column:2/4}.prop .ask{grid-column:2}.prop button{padding:6px}#zone{grid-column:2/4}.heading{flex-wrap:wrap}.brand{font-size:20px}}
+@media(prefers-reduced-motion:reduce){button{transition:none}}
+
+#new{font-size:13px;min-height:36px;padding:5px 13px}
+.row{flex-wrap:wrap;gap:8px}
+.status{display:flex;gap:12px;align-items:center;flex-wrap:wrap;color:#d0e7e0;margin-top:14px;font-size:13px}
+.status b{font-weight:600;color:var(--lime)}
+.hero{padding:28px 34px;min-height:258px}
+.hero h1{font-size:clamp(36px,4.1vw,58px);margin:17px 0 10px}
+.panel+.panel{margin-top:16px}
+.hero[data-tone=WRONG] #badge,.hero[data-tone=CHECK] #badge,.hero[data-tone=PENDING] #badge{background:#ffcb70}
+#pending{padding:15px;background:#faf6e4;border-radius:13px;margin-top:12px}
+#pending b{display:block;margin-bottom:8px}
+#pending button{font-size:14px}
+button,select{min-height:43px}
+select{font:inherit;font-size:14px;color:inherit;border:1px solid var(--line);border-radius:10px;padding:6px 8px;background:#f5f7f4}
+.heading small{font-weight:550}
+.heading{flex-wrap:wrap}
+.prop{padding:10px 0}
+.panel .row{margin-top:10px}
+#samples button,.panel .row button{font-size:14px;padding:7px 12px;flex-grow:1}
+#focus{font-size:14px;padding:7px 12px}
+#sim{background:#f1f5ec;font-size:13px;border-radius:12px;margin-top:12px;padding:10px 12px}
+#sim svg{vertical-align:middle;margin-right:8px}
+.muted{margin-top:7px}
+#feedback:empty{display:none}
+#feedback[data-error=true]{color:var(--red)}
+#history{max-height:405px}
+.entry{gap:9px}
+.entry b{font-size:14px;font-weight:600}
+.tag{font-size:10px}
+.WRONG{color:#8e4408;background:#ffe9ce}.PENDING,.CHECK{color:#774100;background:#fff0cc}.NUDGE,.CONFIRMED{color:#125442;background:#ddf8d9}
+a{color:var(--green)}
+#frame{position:relative;margin-top:12px}
+#frame video{width:100%;aspect-ratio:4/3;object-fit:fill;border-radius:10px;display:block}
+#frame div{position:absolute;inset:0;display:grid;grid-template-columns:1fr 2fr 1fr;color:white}
+#frame span{text-align:center;padding:7px 0;border:1px dashed white;text-shadow:0 0 3px #000;background:#14354233}
+#frame span:last-child{background:#af130044}
+.layout>div{min-width:0}
+@media(max-width:640px){.hero{padding:22px}.hero h1{font-size:36px}.panel+.panel{margin-top:12px}.status{gap:8px}.layout{display:flex;flex-direction:column}.connection{order:3;width:100%}.kicker{letter-spacing:.6px}.hero .kicker{font-size:10px}.heading{gap:6px}}
+</style>
+</head>
+<body>
+<header>
+<div class="brand"><svg class="logo" aria-hidden="true" viewBox="0 0 40 40"><rect width="40" height="40" rx="12" fill="#133c37"/><path d="M12 15a11 11 0 1 1-1 10M11 8v9h9" stroke="#dcfc7a" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="21" cy="21" r="3" fill="#dcfc7a"/></svg>DéjàUndo</div>
+<div class="connection"><i id="dot"></i><span id="link" role="status">Connecting…</span></div>
+<div class="row"><button id="sound" aria-pressed="false">Voice off</button><button id="new">New round</button></div>
+</header>
+<main>
+<p id="warning" role="alert"></p>
+<p id="feedback" role="status"></p>
+<section class="hero" aria-live="polite" aria-atomic="true">
+<div class="row"><span id="badge" class="tag">Waiting</span><span class="kicker">Empty boxes · SO-101 simulation</span></div>
+<h1 id="title">Checking memory…</h1>
+<p id="explain">Waiting for the local server.</p>
+<div class="status"><b id="log">A · —</b><span id="reminder"></span><span id="focusTime"></span></div>
+<svg id="drawing" viewBox="0 0 440 264" aria-hidden="true" fill="none" stroke-linejoin="round">
+<defs>
+<linearGradient id="shell" x2=".6" y2="1"><stop stop-color="#ffffff"/><stop offset="1" stop-color="#b6ccc3"/></linearGradient>
+<linearGradient id="side" x2="0" y2="1"><stop stop-color="#70978c"/><stop offset="1" stop-color="#365e58"/></linearGradient>
+<g id="hinge"><circle r="23" fill="#102c2c" stroke="#d7e7dd" stroke-width="2"/><circle r="16" stroke="#62877c" stroke-width="3"/><circle r="9" fill="#caddd4"/><circle r="4" fill="#33544d"/></g>
+</defs>
+<g stroke="#abdfcd" opacity=".34"><path d="M13 204l173-32 236 37-169 46z"/><path d="M138 181l239 38M85 192l245 39M97 220l161-37M175 238l166-42" stroke-dasharray="3 5"/><ellipse cx="308" cy="206" rx="77" ry="23" stroke-dasharray="6 6"/></g>
+<ellipse cx="308" cy="211" rx="56" ry="15" fill="#0e2927" opacity=".72"/>
+<path d="M255 193v13c0 19 107 19 107 0v-13" fill="url(#side)"/>
+<ellipse cx="308.5" cy="193" rx="53.5" ry="14" fill="url(#shell)"/>
+<path d="M270 170v21c0 13 77 13 77 0v-21" fill="#102b2b"/><ellipse cx="308.5" cy="170" rx="38.5" ry="10" fill="#84a49b"/>
+<path d="M278 180v-31l-53-87 35-20 66 99v35Z" fill="url(#side)" stroke="#173c36" stroke-width="3"/>
+<path d="M303 157L234 61" stroke="#eff4ee" stroke-width="44" stroke-linecap="round"/>
+<path d="M295 145L243 73" stroke="#8aa49d" stroke-width="14" stroke-linecap="round"/>
+<path d="M293 145L241 73" stroke="#365b52" stroke-width="8" stroke-linecap="round"/>
+<use href="#hinge" x="304" y="155"/>
+<path d="M240 48Q222 19 197 32L116 70Q102 77 111 97L129 109 252 65Z" fill="url(#side)" stroke="#12312e" stroke-width="3"/>
+<path d="M229 55L123 91" stroke="url(#shell)" stroke-width="36" stroke-linecap="round"/>
+<path d="M203 65l-54 18" stroke="#34594f" stroke-width="8" stroke-linecap="round"/>
+<path d="M211 44Q141 28 115 72" stroke="#112523" stroke-width="4"/>
+<path d="M215 45Q142 30 118 75" stroke="#98c2ab" stroke-width="1.5"/>
+<use href="#hinge" x="230" y="54"/>
+<path d="M104 94h36v40h-36z" fill="url(#side)"/>
+<path d="M100 94h32v37h-32z" fill="url(#shell)"/><use href="#hinge" transform="translate(119 90) scale(.82)"/>
+<rect x="94" y="125" width="49" height="14" rx="5" fill="#0d2925"/><rect x="98" y="128" width="12" height="4" rx="2" fill="#d8ff6c"/>
+<path d="M106 140l-21 12v17m47-29 20 12v17" stroke="#101c1c" stroke-width="11" stroke-linecap="round"/>
+<path d="M106 139l-22 12v17m47-29 20 12v17" stroke="#b1cfc1" stroke-width="5" stroke-linecap="round"/>
+<ellipse cx="117" cy="215" rx="57" ry="10" fill="#102e2b" opacity=".75"/>
+<g id="box"><path d="M89 174l36-7 24 8-37 8z" fill="#edffb6"/><path d="M89 174l23 9v37l-23-10z" fill="#9db94b"/><path d="M112 183l37-8v37l-37 8z" fill="#dcfc7a"/><text id="letter" transform="translate(131 208) skewY(-12)" font-family="system-ui" font-weight="800" text-anchor="middle" font-size="25" fill="#163931">A</text></g>
+</svg>
+</section>
+<div class="layout">
+<div>
+<section class="panel">
+<div class="heading"><h2>Morning check</h2><select id="zoneChoice" aria-label="Simulated box location"><option value="ACTIVE">Active zone</option><option value="FAR">Far tray</option><option value="FORBIDDEN">Forbidden zone</option></select></div>
+<div class="prop"><span class="tile">A</span><div><b>Box A</b><small id="plan">Scheduled · once</small></div><button data-ask="A">Ask for A</button><button class="ask" data-see="A">Show A</button></div>
+<div class="prop"><span class="tile b">B</span><div><b>Box B</b><small>Off plan</small></div><button data-ask="B">Ask for B</button><button class="ask" data-see="B">Show B</button></div>
+<div class="prop"><span class="tile x">X</span><div><b>Box X</b><small>Restricted</small></div><button data-ask="X">Ask for X</button><button class="ask" data-see="X">Show X</button></div>
+<div id="pending" hidden>
+<b>Did you complete the empty box A check?</b>
+<div class="row"><button id="confirm" class="ask">Yes, log A</button><button id="dismiss">Leave unconfirmed</button></div>
+</div>
+<p class="muted">“Show” simulates a sighting. Only your confirmation counts.</p>
+<details id="camera"><summary>Scan a printed box label</summary>
+<p class="muted">Use <a href="/tags.png" target="_blank" rel="noopener">labels A, B and X</a> from left to right. Point the camera at one empty box. A single frame is processed on this Mac and discarded.</p>
+<div id="frame" hidden><video muted playsinline></video><div><span>Far</span><span>Active</span><span>Forbidden</span></div></div>
+<div class="row"><button id="preview">Preview camera</button><button id="scan" hidden>Scan once</button><button id="unclear">Simulate hidden box</button></div>
+</details>
+</section>
+<section class="panel">
+<div class="heading"><h2>Ask the desk</h2><small>Review speech before sending</small></div>
+<form id="command"><input aria-label="Desk command" autocomplete="off" maxlength="100" placeholder="Did I log A?" required><button type="button" id="voice">Dictate</button><button>Send</button></form>
+<div class="row"><button id="recall">Did I log A?</button><button id="schedule">Remind me in 1 min</button></div>
+<p class="muted">Try “Bring me A” or “Remind me about A in 5 minutes”.</p>
+</section>
+</div>
+<div>
+<section class="panel">
+<div class="heading"><h2>Desk Buddy</h2><button class="ask" id="focus">Focus for 25 min</button></div>
+<p id="buddy" class="muted"></p>
+<div id="samples" class="row"><button data-signal="down">Look down</button><button data-signal="video">Open a video</button><button data-signal="work">Back to work</button></div>
+<div id="sim">SO-101 simulator · Waiting for a focus cue</div>
+</section>
+<section class="panel">
+<div class="heading"><h2>Shared memory</h2><small>Latest first · SGT</small></div>
+<ol id="history"></ol>
+<details><summary>Rules for this round</summary><ul id="rules"></ul></details>
+</section>
+</div>
+</div>
+<footer><span>Local rehearsal · Fictional props only · No medical advice or physical commands</span><span>DéjàUndo × Desk Buddy</span></footer>
+</main>
+</body></html>

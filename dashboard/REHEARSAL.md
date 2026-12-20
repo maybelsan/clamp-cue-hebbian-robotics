@@ -1,5 +1,9 @@
 # DéjàUndo • Singapore build room
 
+**Current shared demo** — Open the [Desk Buddy guide and one-minute take](../integration/README.md). Start with `bash integration/run.sh` on port 8081. It uses the Supabase table definitions locally, persists confirmations across restarts and treats B as off plan in the A-only scene. The earlier 8080 rehearsal below is independent and uses different B behavior.
+
+## Earlier Gatekeep demo
+
 **“Bring me A.” Five minutes later, ask again. Same words, same table, different answer.**
 
 ## Review before building
