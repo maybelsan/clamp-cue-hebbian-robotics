@@ -6,6 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { settingsFromEnv } from './config.ts';
 import { createGateway } from './openai.ts';
 import { createHttpApp } from './http.ts';
+import { loadToday } from './memory.ts';
 import { director, loadSiblings, tuning } from './director.ts';
 import { startSignals } from './signals.ts';
 import { startRobotWarmup } from './robotClient.ts';
@@ -119,3 +120,6 @@ async function shutdown() {
 }
 process.on('SIGINT', () => void shutdown());
 process.on('SIGTERM', () => void shutdown());
+
+// Clamp memory: today's counts from Supabase (no-op without SUPABASE_URL/KEY).
+void loadToday();

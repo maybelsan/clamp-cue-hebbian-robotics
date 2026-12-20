@@ -2,6 +2,7 @@
 // On a transition the hot path fires robot gesture, bark push and Live nudges with no awaits.
 import { randomUUID } from 'node:crypto';
 import { logEvent } from './sessionLog.ts';
+import { memoryNote, remember } from './memory.ts';
 import * as robot from './robotClient.ts';
 import type { Signal } from './signals.ts';
 
@@ -424,12 +425,13 @@ export class Director {
     const bark = barks?.pickBark(state);
     if (bark) this.broadcast({ type: 'bark', id: bark.id, state, text: bark.text, t: Date.now() });
     logEvent('react', { state, gesture: gestureName, bark: bark?.text, renag, live: !!this.live });
+    if (state !== 'working') remember(state, detail, bark?.text);
     this.broadcast({ type: 'director', state, detail, gesture: gestureName, t: Date.now() });
     // (c) Live roast, same tick as the bark: Live's ~1 s turnaround lands it as the bark ends.
     if (this.live) {
       const s: Situation = { ...this.situation(state, t0), streak, bark: bark?.text };
       try {
-        this.nudge(clip(persona.contextNote(s)), clip(persona.roastNudge(s)), t0);
+        this.nudge(clip(`${persona.contextNote(s)} ${memoryNote(state)}`), clip(persona.roastNudge(s)), t0);
       } catch (error) {
         console.warn(`[director] live nudge failed: ${error instanceof Error ? error.message : 'error'}`);
       }
