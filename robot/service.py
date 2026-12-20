@@ -141,9 +141,26 @@ async def prewarm_fiducials():
 
 
 def cloud_token() -> str:
+    """A fresh RUA Cloud access token. `rua auth token` refreshes it from the CLI's saved sign-in (the 14:55
+    incident was the saved access token expiring under a long-running service); fall back to the file."""
+    import subprocess
+
+    try:
+        out = subprocess.run(["rua", "auth", "token", "--api-url", CLOUD_URL], capture_output=True, text=True, timeout=15)
+        if out.returncode == 0:
+            tok = json.loads(out.stdout).get("access_token")
+            if tok:
+                return tok
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
     path = os.path.expanduser("~/.config/rua/cloud-session.json")
     with open(path) as f:
         return json.load(f)["access_token"]
+
+
+def is_auth_error(e: BaseException) -> bool:
+    msg = str(e)
+    return getattr(e, "status", None) in (401, 403) or "HTTP 401" in msg or "Sign in to access" in msg
 
 
 class Superseded(Exception):
@@ -171,6 +188,9 @@ class Robot:
         self.controller_dropped = False
         self.task_status: dict = {"state": "idle"}
         self.task_starting = False
+        self._reauth_lock = asyncio.Lock()
+        self._reauth_task: asyncio.Task | None = None
+        self._reauth_at = 0.0
         self.home_cid: str | None = None
         self.look_hold_until = 0.0
         self.last_nudge: dict = {}
@@ -237,12 +257,47 @@ class Robot:
         asyncio.create_task(self._arm_watch())
         asyncio.create_task(prewarm_fiducials())
 
+    def request_reauth(self, why: str) -> None:
+        if TARGET == "cloud" and (self._reauth_task is None or self._reauth_task.done()):
+            self._reauth_task = asyncio.create_task(self.reauth(why))
+
+    async def reauth(self, why: str) -> bool:
+        """Rebuild the RUA Cloud client from the CLI's saved sign-in after a 401, with backoff; re-join the session
+        and re-warm. Compiled gestures live on the server, so they stay valid."""
+        if TARGET != "cloud":
+            return False
+        async with self._reauth_lock:
+            if time.time() - self._reauth_at < 5:  # someone else just did it
+                return True
+            delay = 1.0
+            for attempt in range(1, 8):
+                try:
+                    token = await asyncio.to_thread(cloud_token)
+                    new = RuaClient(CLOUD_URL, robot=CLOUD_ROBOT, bearer_token=token)
+                    await new.connect_to_robot("desk-buddy-robot-service", record=True)
+                    await new.state()  # re-warm: event stream + first state frame
+                    old, self.client = self.client, new
+                    self.preview_tools = None  # bound to the old client
+                    self._reauth_at = time.time()
+                    try:
+                        await old.close()
+                    except Exception:
+                        pass
+                    log.warning("re-authenticated with RUA Cloud after %s (attempt %d)", why, attempt)
+                    return True
+                except Exception as e:
+                    log.warning("re-auth attempt %d failed (%s); retry in %.0fs", attempt, str(e)[:120], delay)
+                    await asyncio.sleep(delay)
+                    delay = min(delay * 2, 30.0)
+            log.error("!!! RUA Cloud re-authentication failed: run `rua auth login`")
+            return False
+
     async def _keepalive(self):
         """Every 20 s: one HTTP call keeps the pooled connection (TLS on cloud) warm, and the
         session alive (RUA ends a session after 30 min without use). Re-joins if it ended."""
-        c = self.client
         while True:
             await asyncio.sleep(20)
+            c = self.client  # may have been rebuilt by reauth()
             try:
                 sess = await c.get_session()
                 state = getattr(getattr(sess, "phase", None), "state", None)
@@ -251,6 +306,8 @@ class Robot:
                     log.info("session re-joined")
             except Exception as e:
                 log.warning("keepalive: %s", e)
+                if is_auth_error(e):
+                    await self.reauth("keepalive")
 
     async def _arm_watch(self):
         """Every 2 s: publish arm health for /health, and recover after a controller drop.
@@ -260,9 +317,9 @@ class Robot:
         `disabled` AFTER we saw the controller drop (error / disconnected / reconnected);
         a deliberate disable or a fault is never overridden.
         """
-        c = self.client
         while True:
             await asyncio.sleep(2)
+            c = self.client  # may have been rebuilt by reauth()
             try:
                 async with asyncio.timeout(3):
                     st = await c.arm(ARM).state()
@@ -286,6 +343,10 @@ class Robot:
                 elif mode in ("holding", "moving"):
                     self.controller_dropped = False
             except Exception as e:  # e.g. 409 "Waiting for the assigned controller to connect"
+                if is_auth_error(e):  # our token expired, not the arm: rebuild the client in the background
+                    self.request_reauth("arm watch")
+                    self.arm_health = {"mode": "reauthenticating", "fault": str(e)[:200], "online": False, "checked_ms": round(now_ms())}
+                    continue
                 if not self.controller_dropped:
                     log.warning("!!! ARM CONTROLLER UNREACHABLE: %s", str(e)[:200])
                 self.controller_dropped = True
@@ -943,6 +1004,9 @@ async def route(method: str, path: str, body: bytes) -> bytes:
             return response(200, await ROBOT.stop())
     except Exception as e:
         msg = str(e)
+        if is_auth_error(e):
+            ROBOT.request_reauth("command")
+            return response(503, {"ok": False, "error": "robot service is re-signing in to RUA Cloud, try again in a few seconds"})
         if any(k in msg.lower() for k in ("busy", "reserved", "409", "conflict")):
             log.warning("request busy: %s", msg[:160])
             return response(409, {"ok": False, "error": "arm busy, skip it"})
