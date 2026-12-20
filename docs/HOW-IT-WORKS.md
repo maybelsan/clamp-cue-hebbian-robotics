@@ -102,7 +102,8 @@ Health checks: `curl :8799/health` (target, warm, armcam) · `rua state` (arm `h
 | Tool | What | Speed |
 | --- | --- | --- |
 | `gesture {name}` | wave, nod_yes, shake_no, point_at_user, celebrate, look_around, sigh_droop, menacing_lean, idle_breathe | instant (~0.1 s accept, ~0.4 s motion) |
-| `robot_task {instruction, item}` | object tasks via RUA's agent loop; meds → Mabel's auditor first (fail closed) | 25–120 s (see docs/RESEARCH.md) |
+| `robot_task {instruction, item}` | object tasks via RUA's agent loop; meds → Mabel's auditor first (fail closed) | sim 12–25 s via pick_and_place + auto-finish (13:10 real run was 119 s before) |
+| `nudge {dx_mm,dy_mm,dz_mm,yaw_deg,grip}` / `go_home {}` | LIVE DRIVE (Skydive-style): gpt-live nudges ≤50 mm/axis while watching CLAMP'S EYE; user frame (+dx toward user, +dy user's left, +dz up) | accept 0.2–0.6 s real arm (13:28 test) |
 | `stop_robot {}` | stop now; also fired by the server itself on "stop/berhenti/freeze/cancel/enough" during a task | ~0.1–0.7 s |
 | `log_taken {item}` / `set_reminder {kind, minutes}` | Mabel log / water·medication·stretch reminders | — |
 
