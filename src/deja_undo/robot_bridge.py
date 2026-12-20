@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import subprocess
+import sys
 import tempfile
+from pathlib import Path
 from typing import Any
 
 import cv2
@@ -18,10 +21,22 @@ from deja_undo.models import ActionType, ProposedAction
 
 def _import_rua() -> Any:
     """Import hebbian_rua with the macOS NativeInteractiveJob annotation shim."""
-    import hebbian_rua.bindings._native as _native
+    if "hebbian_rua.bindings._native" not in sys.modules:
+        spec = importlib.util.find_spec("hebbian_rua")
+        if spec and spec.submodule_search_locations:
+            pkg_dir = Path(next(iter(spec.submodule_search_locations)))
+            so_path = pkg_dir / "bindings" / "_native.abi3.so"
+            if so_path.exists():
+                native_spec = importlib.util.spec_from_file_location(
+                    "hebbian_rua.bindings._native", str(so_path)
+                )
+                if native_spec and native_spec.loader:
+                    native_mod = importlib.util.module_from_spec(native_spec)
+                    native_spec.loader.exec_module(native_mod)
+                    if not hasattr(native_mod, "NativeInteractiveJob"):
+                        setattr(native_mod, "NativeInteractiveJob", object)
+                    sys.modules["hebbian_rua.bindings._native"] = native_mod
 
-    if not hasattr(_native, "NativeInteractiveJob"):
-        _native.NativeInteractiveJob = object
     import hebbian_rua
 
     return hebbian_rua
