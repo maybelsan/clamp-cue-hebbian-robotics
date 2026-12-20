@@ -98,3 +98,24 @@ export function roastNudge(s: Situation): string;   // for session.instructions.
 - Never run `npm run format` (rewrites everyone's files). Use `npx prettier --write <your files>`.
 - API key lives only in `app/.env` (server). Never print or log it; never put it in client code.
 - Log hop timestamps (epoch ms) so latency can be measured end to end.
+
+## 6. HELP mode — voice → real tasks (pinned 12:42 SGT)
+
+Team direction (12:40): Clamp = comic desk companion that ALSO does anything you ask by voice
+(drink water, medication, general tasks). Same Singlish personality while helping: one quip, then do it.
+
+Flow: user speaks → gpt-live-1.2 (Responses delegation, backend `gpt-6.1-terra`) calls function tools
+executed by the app server (DIRECTOR):
+- `robot_task({instruction: string, item?: string})` → if `item` matches MED_*/ALLERGY_X: first
+  `POST http://127.0.0.1:8080/api/simulate {"item": item, "action": "deliver_item"}` (Mabel's
+  DéjàUndo auditor). If verdict ≠ ALLOW → return `{ok:false, verdict, reason, roast_line}`, NO motion.
+  If Mabel's server is down → refuse medication tasks (fail closed). Otherwise → robot service
+  `POST /task {"instruction": "...", "t0": <ms>}` → `{ok, summary, run_ms, steps}`.
+- `log_taken({item})` → Mabel `POST /api/simulate {"item", "action": "taken"}`.
+- `set_reminder({kind: "water" | "medication" | "stretch", minutes})` → DIRECTOR timer → bark + gesture.
+Director pauses all roast triggers while a task runs and for 60 s after (HELP gate).
+
+Robot service (ROBOT) `POST /task {instruction}`: runs RUA's own agent loop (hebbian_rua agent_task +
+OpenAIRobotTools, model `gpt-6.1-terra`, cameras available on the target), speed-capped, one task at a
+time, cancels on `POST /stop`. Returns when the RUA task ends. Never moves toward a person's face;
+hand-offs go to a fixed HANDOFF spot on the table. `GET /task` → current task status.
