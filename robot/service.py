@@ -50,6 +50,9 @@ ARM = os.environ.get("RUA_ARM", "arm")
 # Real-arm adaptation (all default to sim behaviour):
 PAN_OFFSET = float(os.environ.get("GESTURE_PAN_OFFSET_DEG", "0"))  # rotate every pose so "forward" faces the user
 SPEED_SCALE = float(os.environ.get("GESTURE_SPEED_SCALE", "1"))  # e.g. 0.35 for first supervised real runs
+# Cloud only: re-enable the arm after a controller drop brings it back disabled. Off by default;
+# only honoured together with RUA_CLOUD_MOTION_SUPERVISED=yes (enforced at startup above).
+AUTO_REENABLE = TARGET == "cloud" and os.environ.get("RUA_CLOUD_AUTO_REENABLE") == "yes"
 GESTURE_DENY = {g for g in os.environ.get("GESTURE_DENY", "").split(",") if g}  # e.g. table_slap until table height is checked
 
 
@@ -105,6 +108,8 @@ class Robot:
         self.history: list[dict] = []
         self.sources: dict[str, Job] = {}  # compilation id -> source, to recompile if evicted
         self.task: asyncio.Task | None = None  # HELP mode agent task (one at a time)
+        self.arm_health: dict = {"mode": None, "fault": None, "online": False}
+        self.controller_dropped = False
         self.task_status: dict = {"state": "idle"}
 
     async def start(self):
@@ -143,6 +148,7 @@ class Robot:
         self.warm = True
         asyncio.create_task(self._look_loop())
         asyncio.create_task(self._keepalive())
+        asyncio.create_task(self._arm_watch())
 
     async def _keepalive(self):
         """Every 20 s: one HTTP call keeps the pooled connection (TLS on cloud) warm, and the
@@ -156,13 +162,47 @@ class Robot:
                 if sess is None or str(state).endswith("ended"):
                     await c.connect_to_robot("desk-buddy-robot-service", record=(TARGET == "cloud"))  # RUA Cloud requires recording
                     log.info("session re-joined")
-                if TARGET == "sim":
-                    st = await c.arm(ARM).state()
-                    if str(st.mode).endswith(("disabled", "faulted")):
-                        r = await c.arm(ARM).enable()
-                        log.info("sim arm was %s, re-enabled: %s", st.mode, getattr(r, "completed", r))
             except Exception as e:
                 log.warning("keepalive: %s", e)
+
+    async def _arm_watch(self):
+        """Every 2 s: publish arm health for /health, and recover after a controller drop.
+
+        sim: re-enable a disabled/faulted arm. cloud: only with RUA_CLOUD_AUTO_REENABLE=yes
+        (+ RUA_CLOUD_MOTION_SUPERVISED=yes, checked at startup), and only when the arm is
+        `disabled` AFTER we saw the controller drop (error / disconnected / reconnected);
+        a deliberate disable or a fault is never overridden.
+        """
+        c = self.client
+        while True:
+            await asyncio.sleep(2)
+            try:
+                async with asyncio.timeout(3):
+                    st = await c.arm(ARM).state()
+                mode = str(getattr(st.mode, "value", st.mode))
+                online = mode not in ("disconnected", "reconnected", "faulted")
+                self.arm_health = {"mode": mode, "fault": st.fault, "online": online and mode != "disabled", "checked_ms": round(now_ms())}
+                if mode in ("disconnected", "reconnected"):
+                    if not self.controller_dropped:
+                        log.warning("!!! ARM CONTROLLER DROPPED: mode=%s", mode)
+                    self.controller_dropped = True
+                if TARGET == "sim" and mode in ("disabled", "faulted"):
+                    r = await c.arm(ARM).enable()
+                    log.info("sim arm was %s, re-enabled: %s", mode, getattr(r, "completed", r))
+                elif TARGET == "cloud" and mode == "disabled" and self.controller_dropped and AUTO_REENABLE:
+                    log.warning("!!! CLOUD ARM came back DISABLED after a controller drop: AUTO RE-ENABLE (revision %s) !!!", st.revision)
+                    r = await c.arm(ARM).enable(expected_revision=st.revision)
+                    ok = bool(getattr(r, "completed", False))
+                    log.warning("!!! CLOUD ARM re-enable %s: %s", "OK" if ok else "FAILED", str(r)[:200])
+                    if ok:
+                        self.controller_dropped = False
+                elif mode in ("holding", "moving"):
+                    self.controller_dropped = False
+            except Exception as e:  # e.g. 409 "Waiting for the assigned controller to connect"
+                if not self.controller_dropped:
+                    log.warning("!!! ARM CONTROLLER UNREACHABLE: %s", str(e)[:200])
+                self.controller_dropped = True
+                self.arm_health = {"mode": "offline", "fault": str(e)[:200], "online": False, "checked_ms": round(now_ms())}
 
     async def _submit(self, cid: str, purpose: str) -> str:
         """Cancel current run (if any) and submit compiled job. Returns run id."""
@@ -443,7 +483,7 @@ async def route(method: str, path: str, body: bytes) -> bytes:
     if method == "OPTIONS":
         return response(200, {"ok": True})
     if method == "GET" and path == "/health":
-        return response(200, {"ok": True, "target": TARGET, "warm": ROBOT.warm, "gestures": list(GESTURES), "armcam": ARMCAM_LOOP.stats()})
+        return response(200, {"ok": True, "target": TARGET, "warm": ROBOT.warm, "gestures": list(GESTURES), "armcam": ARMCAM_LOOP.stats(), "arm": ROBOT.arm_health})
     if method == "GET" and path == "/camera.jpg":
         return jpeg_response()
     if method == "GET" and path == "/metrics":
