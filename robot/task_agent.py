@@ -34,9 +34,12 @@ MODEL = os.environ.get("TASK_MODEL", "gpt-6.1-terra")
 MAX_TURNS = int(os.environ.get("TASK_MAX_TURNS", "16"))
 # Default deliberation made each turn ~7 s (13:10 run: 85 s of 119 s was model time). Low effort is ~2-3x faster.
 REASONING_EFFORT = os.environ.get("TASK_REASONING_EFFORT", "low")
-PREFETCH = os.environ.get("TASK_PREFETCH_SURVEY", "yes") == "yes"
+PREFETCH = os.environ.get("TASK_PREFETCH_SURVEY", "yes") == "yes"  # survey-pose move in parallel with model turn 1
 # Skip the last model turn when pick_and_place completed and the gripper closed on something (contact).
-AUTO_FINISH = os.environ.get("TASK_AUTO_FINISH", "yes") == "yes"  # survey-pose move in parallel with model turn 1
+AUTO_FINISH = os.environ.get("TASK_AUTO_FINISH", "yes") == "yes"
+GRIP_OPEN = float(os.environ.get("TASK_GRIP_OPEN", "0.6"))  # partial open: the jaw is force-limited and slow
+GRIP_RELEASE = float(os.environ.get("TASK_GRIP_RELEASE", "0.45"))  # just enough to let go
+PP_CONTINUOUS = os.environ.get("TASK_PP_CONTINUOUS", "no") == "yes"  # sim: split 9.7-10.6 s beats continuous carry 11.0-11.9 s (half accel)
 SPEED_CAP = float(os.environ.get("TASK_MAX_JOINT_SPEED", "0.8"))  # rad/s, profile max 2.5
 ENV_FILE = os.path.expanduser("~/Projects/hebbian-robotics-v1/app/.env")
 OFFLINE_MODES = {ArmMode.disconnected, ArmMode.reconnected, ArmMode.faulted}
@@ -198,7 +201,7 @@ def gripper_held(data, close_step: int) -> str | None:
     Sim (no object) reports kind "reached"; RUA marks contact as a completed step with another kind.
     """
     try:
-        if data.get("phase", {}).get("state") != "completed":
+        if data.get("phase", {}).get("state") != "completed" and not (data.get("phase", {}).get("failure") or {}).get("stop_required_waypoint_indices"):
             return None
         rec = data["steps"][close_step][0]["record"]
         kind = rec["phase"]["completion"]["gripper"]["kind"]
@@ -220,6 +223,9 @@ class CappedTools(AgentRobotTools):
     """Speed-capped RUA tools + two skills (pick_and_place, look_survey) + a compact step log."""
 
     steps: list[dict] | None = None
+    _pp_steps_continuous: list[dict] = []
+    _pp_steps_split: list[dict] = []
+    _pp_held: str | None = None
     pan_offset_deg: float = 0.0
     survey_camera: str | None = None
 
@@ -285,17 +291,37 @@ class CappedTools(AgentRobotTools):
 
         hp, hpz = hover("pick", pick)
         hq, hqz = hover("place", place)
-        steps = [
-            {"gripper_opening": 1.0},
-            hp,
-            {"goal": down(pick, pick[2], yaw)},
+        # The jaw is the slow resource (real arm: 2.4-5.1 s per stroke, force-limited), so: open only part way,
+        # skip the open when the jaw is already open, and start it WITH the first move instead of before it.
+        try:
+            jaw = float((await self.server.arm(self.arm).state()).gripper_opening or 0.0)
+        except Exception:
+            jaw = 0.0
+        open_kw = {} if jaw >= GRIP_OPEN - 0.05 else {"gripper_opening": GRIP_OPEN}
+        grasp, drop = {"goal": down(pick, pick[2], yaw)}, {"goal": down(place, place[2], yaw)}
+        # Continuous variant: one Ruckig path per move, no settle at the hovers (RUA rejects a waypoint only
+        # where every joint stops; the job is then re-sent split, see execute()).
+        # Measured on sim: a continuous approach (start -> hover -> grasp) is SLOWER (half accel, 12.6 vs 10.6 s)
+        # and often needs a stop at the hover anyway, so only the carry (lift -> over -> down) is continuous.
+        self._pp_steps_continuous = [
+            {**hp, **open_kw},
+            grasp,
+            {"gripper_opening": 0.0},
+            {**drop, "waypoints": [{"at": hp["goal"]}, {"at": hq["goal"]}]},
+            {"gripper_opening": GRIP_RELEASE},
+            hq,
+        ]
+        self._pp_steps_split = [
+            {**hp, **open_kw},
+            grasp,
             {"gripper_opening": 0.0},
             hp,
             hq,
-            {"goal": down(place, place[2], yaw)},
-            {"gripper_opening": 1.0},
+            drop,
+            {"gripper_opening": GRIP_RELEASE},
             hq,
         ]
+        steps = self._pp_steps_continuous if PP_CONTINUOUS else self._pp_steps_split
         note = (
             f"pick_and_place plan: pick {pick} place {place} mm, jaw yaw {yaw:.0f}, hover +{abs(hpz):.0f}/+{abs(hqz):.0f} mm"
             + (" (free-orientation hover)" if min(hpz, hqz) < 0 else "")
@@ -303,6 +329,10 @@ class CappedTools(AgentRobotTools):
         )
         job = RobotToolCall(call.call_id, "run_job", _cap_speed({"purpose": "pick and place", "steps": steps}))
         return job, note
+
+    @staticmethod
+    def _close_index(steps: list[dict]) -> int:
+        return next(i for i, st in enumerate(steps) if st.get("gripper_opening") == 0.0 and "goal" not in st)
 
     async def _look_survey(self, call: RobotToolCall) -> RobotToolResult:
         cams: dict[str, bytes] = {}
@@ -340,9 +370,33 @@ class CappedTools(AgentRobotTools):
                     if job is None:
                         results.append(RobotToolResult(c, note, is_error=True, data=note))
                         continue
+                    t_job = time.perf_counter()
                     r = (await super().execute([job], wrap))[0]
+                    steps_used = job.arguments["steps"]
+                    held = gripper_held(r.data, self._close_index(steps_used)) if r.data else None
+                    fail = (r.data or {}).get("phase", {}).get("failure") or {} if isinstance(r.data, dict) else {}
+                    if fail.get("stop_required_waypoint_indices") is not None:
+                        # RUA wants a stop at a waypoint of step k. Steps before k already ran; continue from k with
+                        # every remaining waypoint turned into its own settling step.
+                        k = int(fail.get("step", 0))
+                        rest = []
+                        for st in steps_used[k:]:
+                            for w in st.get("waypoints", []):
+                                rest.append({"goal": w["at"]})
+                            rest.append({key: v for key, v in st.items() if key != "waypoints"})
+                        note += f" (step {k} re-sent split: RUA required a stop at waypoint {fail['stop_required_waypoint_indices']})"
+                        job = replace(job, arguments=_cap_speed({"purpose": "pick and place (continued)", "steps": rest}))
+                        r2 = (await super().execute([job], wrap))[0]
+                        if held is None:  # the close step was in the continued part
+                            ci = self._close_index(rest) if any(st.get("gripper_opening") == 0.0 and "goal" not in st for st in rest) else None
+                            held = gripper_held(r2.data, ci) if ci is not None else None
+                        r = r2
+                    if self.steps is not None:
+                        self.steps.append({"tool": "pick_and_place_job", "ms": round((time.perf_counter() - t_job) * 1000), "note": note[-120:]})
                     results.append(replace(r, call=c, text=f"{note}\n{r.text}"))
-                    held = gripper_held(r.data, CLOSE_STEP)
+                    if (r.data or {}).get("phase", {}).get("state") != "completed":
+                        held = None
+                    self._pp_held = held
                     if AUTO_FINISH and held and len(calls) == 1:
                         # RUA completes a gripper step on contact; a completed job with contact = object carried.
                         self.finish = FinishArguments(outcome="succeeded", reason="Done, moved it for you.")
@@ -446,7 +500,7 @@ async def _run_task(client, arm: str, cameras: list[str], instruction: str, *, p
             res = (await robot.execute([RobotToolCall(f"direct-{uuid4().hex[:8]}", "pick_and_place", direct)]))[0]
             data = res.data if isinstance(res.data, dict) else {}
             done = data.get("phase", {}).get("state") == "completed"
-            held = gripper_held(data, CLOSE_STEP)
+            held = getattr(robot, "_pp_held", None)
             run_ms = round((time.perf_counter() - t_start) * 1000)
             summary = (
                 ("Here you go." if direct["place_spot"] == "HANDOFF" else "Put it back.")

@@ -21,6 +21,8 @@ def H(**kw):
 
 
 def step(goal, via=(), speed=FAST, grip=None):
+    # Gestures never move the jaw: it is force-limited (2.4-5.1 s per stroke on the real arm) and every step
+    # carrying gripper_opening waits for it (docs/research/rua-latency-internals.md).
     return {"goal": goal, "via": list(via), "speed": speed, "grip": grip}
 
 
@@ -41,7 +43,7 @@ GESTURES = {
         step(HOME, speed=2.0),
     ],
     "point_at_user": [
-        step(POINT, speed=FAST, grip=0.2),
+        step(POINT, speed=FAST),
         step(POINT, via=[[0, -45, 5, 36, -92], [0, -45, 5, 52, -92], [0, -45, 5, 36, -92]], speed=FAST),
         step(HOME, speed=FAST),
     ],
@@ -58,12 +60,12 @@ GESTURES = {
         step(HOME, speed=FAST),
     ],
     "celebrate": [
-        step(UP, speed=FAST, grip=0.9),
-        step(UP, via=[[0, -40, 0, 50, -62], [0, -40, 0, 50, -122], [0, -40, 0, 50, -62]], speed=FAST, grip=0.1),
+        step(UP, speed=FAST),
+        step(UP, via=[[0, -40, 0, 50, -62], [0, -40, 0, 50, -122], [0, -40, 0, 50, -62]], speed=FAST),
         step(HOME, speed=FAST),
     ],
     "wave": [
-        step(UP, speed=FAST, grip=0.9),
+        step(UP, speed=FAST),
         step(UP, via=[[0, -40, 0, 50, -60], [0, -40, 0, 50, -124], [0, -40, 0, 50, -60], [0, -40, 0, 50, -124], [0, -40, 0, 50, -92]], speed=FAST),
         step(HOME, speed=FAST),
     ],
