@@ -91,7 +91,7 @@ ITEM_OBJECT = {"MED_A": "box_a", "BOX_A": "box_a", "SNACK": "snack"}
 
 
 def has_corner_spots(spots: dict) -> bool:
-    return all(f"C{k}" in spots for k in (1, 2, 3, 4))
+    return sum(f"C{k}" in spots for k in range(0, 10)) >= 3  # marker id k <-> spot Ck; 3+ corners
 
 
 async def locate_object(client, camera: str | None, spots: dict, obj: str, height_mm: float | None) -> dict:

@@ -8,7 +8,7 @@ Self-calibrating per frame, so a moving camera is fine:
   2. Every frame: find them -> homography image px -> table plane mm.
   3. Find each prop's fiducial (ArUco id or coloured blob, on the prop's TOP face) -> map its pixel -> mm, with a
      parallax fix for the prop's height (camera centre recovered from the homography) -> z = table + height/2.
-Fiducials are auto-detected: ArUco DICT_4X4_50 (ids 0..3 = C1..C4, 10 = box_a, 11 = snack) first, else
+Fiducials are auto-detected: ArUco DICT_4X4_50 (marker id k = spot Ck, e.g. ids 1-3 = C1-C3; 10 = box_a, 11 = snack), else
 coloured Post-its (corners yellow, props another colour).
 
   W="uv run --no-project --with opencv-contrib-python-headless --with numpy python"
@@ -35,7 +35,7 @@ import cv2
 import numpy as np
 
 ARUCO_DICT = cv2.aruco.DICT_4X4_50  # the sheets --make-markers prints
-# Tried in this order; corners = ids 0..3 of the first dict that shows >= 3 of them. 16h5 is last: it false-fires.
+# Tried in this order; corner marker id k = taught spot Ck, from the first dict that shows >= 3 of them. 16h5 is last: it false-fires.
 ARUCO_DICTS = ("4X4_50", "5X5_100", "6X6_250", "APRILTAG_36h11", "APRILTAG_25h9", "APRILTAG_16h5")
 MARKER_MM = 40.0  # printed black-square side of every ArUco marker
 POSTIT_MM = 76.0  # standard square Post-it side (size check only)
@@ -474,7 +474,7 @@ def decode(jpeg):
 
 
 def locate(jpeg_bytes, spots, props=None, *, mode="auto", corner_color="yellow", table_z_mm=0.0,
-           prev_h=None, focal_px=None, debug=False, target="cloud", marker_mm=MARKER_MM, postit_mm=POSTIT_MM,
+           prev_h=None, focal_px=None, debug=False, target="cloud", marker_mm=None, postit_mm=POSTIT_MM,
            dicts=ARUCO_DICTS):
     """Metric prop positions in the robot frame.
 
@@ -499,18 +499,18 @@ def locate(jpeg_bytes, spots, props=None, *, mode="auto", corner_color="yellow",
     allm = detect_markers(gray, dicts) if mode in ("auto", "aruco") else {}
     res["markers"] = [{"dict": d, "id": i, "px": [round(float(v), 1) for v in quad_center(q)]} for (d, i), q in allm.items()]
     markers = {}
-    for dn in dicts:  # corners: ids 0..3 of the first dictionary that shows at least 3 of them
+    for dn in dicts:  # corners: marker id k <-> spot Ck, first dictionary that shows at least 3 of them
         m = {i: q for (d, i), q in allm.items() if d == dn}
-        if sum((k - 1) in m for k in cxy) >= 3:
+        if sum(k in m for k in cxy) >= 3:
             markers, res["corner_dict"] = m, dn
             break
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-    found = {k: quad_center(markers[k - 1]) for k in cxy if (k - 1) in markers}
+    found = {k: quad_center(markers[k]) for k in cxy if k in markers}
     size_err, corner_quads, corner_quad_pts = [], {}, {}
     if len(found) >= 3 and mode in ("auto", "aruco"):
         res["mode"] = "aruco"
         for k in found:
-            corner_quads[k] = markers[k - 1]
+            corner_quads[k] = markers[k]
     elif mode in ("auto", "color"):
         res["mode"] = "color"
         blobs = find_blobs(hsv, corner_color, gray=gray, compact=True)
@@ -538,21 +538,34 @@ def locate(jpeg_bytes, spots, props=None, *, mode="auto", corner_color="yellow",
     H = fit_h(img_pts, tab_pts)
     if H is None:
         return res
-    # quads in the same order as ks (centres). With 3 corners (one hidden behind a prop) the known square size
-    # still pins the perspective: 3 centres + 12 snapped corners.
+    # quads in the same order as ks (centres). 4+ corners: refit on centres + square corners (common size, measured
+    # if marker_mm is None, e.g. hand-drawn). 3 corners: only a KNOWN square size (printed --marker-mm, Post-its)
+    # pins the perspective (3 centres + 12 snapped corners); otherwise affine fallback.
     qs = [corner_quads[k] if res["mode"] == "aruco" else corner_quad_pts.get(k) for k in ks]
+    known = marker_mm if res["mode"] == "aruco" else postit_mm
     refined = all(q is not None for q in qs)
+    H_aff = H if len(ks) == 3 else None
     if refined:
-        side = marker_mm if res["mode"] == "aruco" else (None if len(ks) >= 4 else postit_mm)
+        side = (marker_mm if res["mode"] == "aruco" else None) if len(ks) >= 4 else known
         H = refine_with_squares(H, img_pts, tab_pts, qs, side, iters=3 if len(ks) >= 4 else 8)
-    elif len(ks) == 3:
-        res["warnings"].append("only 3 corners and no clean squares: affine fit, ignores perspective (cm errors)")
+
+    def square_rms(Hc):  # 3 corners of unknown size: trust the squares only if they come out as equal squares
+        sd = np.concatenate([np.linalg.norm(np.roll(apply_h(Hc, q), -1, 0) - apply_h(Hc, q), axis=1) for q in qs])
+        return float(np.sqrt(np.mean((sd - np.median(sd)) ** 2)))
+    if len(ks) == 3 and refined and known is None and square_rms(H) > 2.0:
+        H, refined = H_aff, False
+    affine = len(ks) == 3 and not refined
+    res["fit"] = "affine" if affine else "homography"
     if len(ks) > 4:
         size_err += list(np.linalg.norm(apply_h(H, img_pts) - tab_pts, axis=1))
+    sides = {k: np.linalg.norm(np.roll(apply_h(H, q), -1, 0) - apply_h(H, q), axis=1) for k, q in corner_quads.items()}
+    ref = marker_mm or (float(np.median(np.concatenate(list(sides.values())))) if sides else None)
+    if res["mode"] == "aruco" and sides:
+        res["corner_marker_mm"] = round(float(np.mean(np.concatenate(list(sides.values())))), 1)
     for k, q in corner_quads.items():
         mq = apply_h(H, q)
         if res["mode"] == "aruco":
-            size_err += list(np.linalg.norm(np.roll(mq, -1, 0) - mq, axis=1) - marker_mm)
+            size_err += list(sides[k] - ref)
         else:
             a = cv2.contourArea(np.float32(mq))
             size_err.append(math.sqrt(max(a, 0)) - postit_mm)
@@ -611,13 +624,20 @@ def locate(jpeg_bytes, spots, props=None, *, mode="auto", corner_color="yellow",
                 conf *= 0.5
         if rms is not None and rms > 5:
             conf *= 0.5
+        if affine:
+            conf *= 0.6
         res["objects"][name] = {"px": [round(float(px[0]), 1), round(float(px[1]), 1)],
                                 "xyz_mm": [round(float(xy[0]), 1), round(float(xy[1]), 1), round(table_z_mm + hmm / 2, 1)],
                                 "confidence": round(conf, 2), "source": src, "height_mm": hmm, **extra}
-    res["ok"] = (len(ks) >= 4 and (rms is None or rms < 10)) or (len(ks) == 3 and refined and rms is not None and rms < 3)
+    res["ok"] = ((len(ks) >= 4 and (rms is None or rms < 10)) or (len(ks) == 3 and refined and rms is not None and rms < 3)
+                 or affine)
     if len(ks) == 3:
-        res["warnings"].append(f"3/4 corners (missing {sorted(set(f'C{k}' for k in cxy) - set(res['corners_found']))}):"
-                               f" fitted from their known square size{'' if res['ok'] else ', size check failed'}")
+        missing = sorted(set(f"C{k}" for k in cxy) - set(res["corners_found"]))
+        res["warnings"].append(
+            f"3 corners{f' (missing {missing})' if missing else ''}: "
+            + ("AFFINE fallback (marker squares not usable), ignores perspective and prop height: cm errors;"
+               " confidence x0.6" if affine else
+               f"perspective fitted from the markers' common square size{'' if res['ok'] else ', size check failed'}"))
     if debug:
         xs = [p[0] for p in tab_pts]
         ys = [p[1] for p in tab_pts]
@@ -693,14 +713,14 @@ def annotate(img, H, found, objects, xr, yr, grid_mm=50):
 # ---------------------------------------------------------------- markers
 
 def make_markers(out_dir, dpi=300, marker_mm=MARKER_MM):
-    """A4 sheets: corners C1..C4 (ids 0-3) and props (ids 10-13), 40 mm markers + centre ticks + 100 mm scale bar."""
+    """A4 sheets: corners C1..C4 (ids 1-4) and props (ids 10-13), 40 mm markers + centre ticks + 100 mm scale bar."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     mm = dpi / 25.4
     d = cv2.aruco.getPredefinedDictionary(ARUCO_DICT)
-    names = {0: "C1", 1: "C2", 2: "C3", 3: "C4", 10: "box_a", 11: "snack", 12: "spare", 13: "spare"}
+    names = {1: "C1", 2: "C2", 3: "C3", 4: "C4", 10: "box_a", 11: "snack", 12: "spare", 13: "spare"}
     paths = []
-    for sheet, ids in (("corners", [0, 1, 2, 3]), ("props", [10, 11, 12, 13])):
+    for sheet, ids in (("corners", [1, 2, 3, 4]), ("props", [10, 11, 12, 13])):
         page = np.full((int(297 * mm), int(210 * mm)), 255, np.uint8)
         side = int(round(marker_mm * mm))
         for j, mid in enumerate(ids):
@@ -752,13 +772,14 @@ def main():
     ap.add_argument("--prop-color", action="append", default=[], help="name=colour, e.g. box_a=pink")
     ap.add_argument("--height", action="append", default=[], help="name=mm prop height, e.g. box_a=50")
     ap.add_argument("--focal-px", type=float)
-    ap.add_argument("--marker-mm", type=float, default=MARKER_MM, help="printed ArUco black-square side")
+    ap.add_argument("--marker-mm", type=float, default=None,
+                    help="corner marker black-square side if known (printed sheets: 40); unset = measured (hand-drawn)")
     ap.add_argument("--postit-mm", type=float, default=POSTIT_MM, help="corner Post-it side (76 = 3 in)")
     ap.add_argument("--out", help="debug dir (default: fresh mktemp dir)")
     ap.add_argument("--make-markers", metavar="DIR")
     a = ap.parse_args()
     if a.make_markers:
-        for p in make_markers(a.make_markers, marker_mm=a.marker_mm):
+        for p in make_markers(a.make_markers, marker_mm=a.marker_mm or MARKER_MM):
             print(p)
         return 0
     out = None if a.quiet else Path(a.out or tempfile.mkdtemp(prefix="fiducials_"))

@@ -86,7 +86,7 @@ def scene(seed, kind, el_deg=(35, 70), table=(150, 160, 170), prop_xy=None):
     canvas = np.clip(np.array(table) + rng.normal(0, 8, (ch, cw, 3)), 0, 255).astype(np.uint8)
     mm2c = np.array([[S, 0, -XR[0] * S], [0, S, -YR[0] * S], [0, 0, 1]])  # canvas col = X, row = Y
     for k, xy in CORNERS.items():
-        p, size = patch_aruco(k - 1) if kind == "aruco" else patch_color("yellow")
+        p, size = patch_aruco(k) if kind == "aruco" else patch_color("yellow")
         composite(canvas, p, mm2c @ patch_to_mm(p, size, xy, rng.uniform(0, 2 * math.pi)), (cw, ch))
     img = cv2.warpPerspective(canvas, H0 @ np.linalg.inv(mm2c), (W, H), borderValue=(70, 75, 80))
     prop = np.array([rng.uniform(190, 300), rng.uniform(-70, 70)])
@@ -111,7 +111,7 @@ def run(kind, n=25, max_mm=5.0, mean_mm=2.0, label="", max_refused=0.1, **kw):
     errs, flat_errs, occluded, three = [], [], 0, 0
     for seed in range(n):
         jpeg, prop, hmm = scene(seed, kind, **kw)
-        r = F.locate(jpeg, SPOTS, [{"name": "box_a", "height_mm": hmm}], mode=kind, target="sim")
+        r = F.locate(jpeg, SPOTS, [{"name": "box_a", "height_mm": hmm}], mode=kind, target="sim", marker_mm=40.0)
         three += len(r["corners_found"]) == 3
         if not r["ok"]:  # prop hides corners from this viewpoint: must be reported, not guessed
             assert r["warnings"], (kind, seed, r)
@@ -122,7 +122,7 @@ def run(kind, n=25, max_mm=5.0, mean_mm=2.0, label="", max_refused=0.1, **kw):
         assert o, (kind, seed, "box_a not found", r["warnings"])
         e = math.dist(o["xyz_mm"][:2], prop)
         assert abs(o["xyz_mm"][2] - hmm / 2) < 0.06
-        r0 = F.locate(jpeg, SPOTS, [{"name": "box_a", "height_mm": 0}], mode=kind, target="sim")
+        r0 = F.locate(jpeg, SPOTS, [{"name": "box_a", "height_mm": 0}], mode=kind, target="sim", marker_mm=40.0)
         flat_errs.append(math.dist(r0["objects"]["box_a"]["xyz_mm"][:2], prop))
         errs.append(e)
         assert e < max_mm, (kind, seed, round(e, 2), o, prop, hmm, r["camera"])
@@ -157,7 +157,7 @@ def scene_side(seed, corner_dict="APRILTAG_36h11", handmade=False, el_deg=(25, 6
     canvas = np.clip(np.array((31, 114, 170)) + rng.normal(0, 8, (ch, cw, 3)), 0, 255).astype(np.uint8)
     mm2c = np.array([[S, 0, -XR[0] * S], [0, S, -YR[0] * S], [0, 0, 1]])
     for k, xy in CORNERS.items():
-        p, size = patch_aruco(k - 1, dict_name=corner_dict)
+        p, size = patch_aruco(k, dict_name=corner_dict)
         composite(canvas, p, mm2c @ patch_to_mm(p, size, xy, rng.uniform(0, 2 * math.pi)), (cw, ch))
     img = cv2.warpPerspective(canvas, H0 @ np.linalg.inv(mm2c), (W, H), borderValue=(70, 75, 80))
     C = -R.T @ t
@@ -187,7 +187,7 @@ def test_side(handmade, n=20, max_mm=20.0, mean_mm=5.0):
     errs, zerr = [], []
     for seed in range(n):
         jpeg, prop, spec, zb = scene_side(seed, handmade=handmade)
-        r = F.locate(jpeg, SPOTS, [spec], target="sim")
+        r = F.locate(jpeg, SPOTS, [spec], target="sim", marker_mm=40.0)
         assert r["ok"] and r.get("corner_dict") == "APRILTAG_36h11", (seed, r["warnings"], r.get("corner_dict"), r["markers"])
         o = r["objects"].get("box_side")
         assert o, (seed, "side prop not found", r["markers"], r["warnings"])
@@ -209,10 +209,41 @@ def test_prop_mapping():
     jpeg, prop, spec, _ = scene_side(0)  # corners AprilTag 36h11, prop = 4x4_50 id 12 on a box side
     sp = F.parse_prop("crate=4x4_50:12/side")
     sp.update(size_mm=spec["size_mm"], depth_mm=spec["depth_mm"], height_mm=spec["height_mm"])
-    r = F.locate(jpeg, SPOTS, [sp], target="sim", dicts=("APRILTAG_36h11",))  # 4x4_50 only via the mapping
+    r = F.locate(jpeg, SPOTS, [sp], target="sim", dicts=("APRILTAG_36h11",), marker_mm=40.0)  # 4x4_50 via mapping
     o = r["objects"]["crate"]
     assert o["source"] == "4X4_50:12" and math.dist(o["xyz_mm"][:2], prop) < 5, o
     print("prop mapping (name=DICT:ID[/side]): ok")
+
+
+def test_id_convention_unknown_size():
+    """Hand-drawn corners: marker id k = spot Ck, size unknown (measured). 4 corners -> homography; only C1-C3 ->
+    homography from the 3 markers' common square size, or (squares unusable) affine fallback, warned, confidence x0.6."""
+    e4, e3, ea, sz = [], [], [], []
+    for seed in range(15):
+        jpeg, prop, hmm = scene(seed, "aruco", el_deg=(60, 85))  # camera now points down at the table
+        r = F.locate(jpeg, SPOTS, [{"name": "box_a", "height_mm": hmm}], target="sim")  # marker_mm unknown
+        if len(r["corners_found"]) == 4:
+            assert r["ok"] and r["fit"] == "homography", r["warnings"]
+            e4.append(math.dist(r["objects"]["box_a"]["xyz_mm"][:2], prop))
+            sz.append(r["corner_marker_mm"])
+        three = {"spots": {k: v for k, v in SPOTS["spots"].items() if k != "C4"}}
+        r3 = F.locate(jpeg, three, [{"name": "box_a", "height_mm": hmm}], target="sim")
+        assert r3["ok"] and r3["fit"] == "homography", r3["warnings"]
+        e3.append(math.dist(r3["objects"]["box_a"]["xyz_mm"][:2], prop))
+        # squares unusable (e.g. sloppy hand-drawn shapes): affine fallback
+        orig = F.refine_with_squares
+        F.refine_with_squares = lambda H, *a, **k: np.diag([1.0, 1.2, 1.0]) @ H  # distorted squares
+        ra = F.locate(jpeg, three, [{"name": "box_a", "height_mm": hmm}], target="sim")
+        F.refine_with_squares = orig
+        assert ra["ok"] and ra["fit"] == "affine" and any("AFFINE" in w for w in ra["warnings"]), ra["warnings"]
+        assert ra["objects"]["box_a"]["confidence"] <= 0.6, ra["objects"]["box_a"]
+        ea.append(math.dist(ra["objects"]["box_a"]["xyz_mm"][:2], prop))
+    assert e4 and max(e4) < 5.0, e4
+    print(f"id k = Ck, hand-drawn (size unknown, measured {np.mean(sz):.1f} mm vs true 40), top-down camera 60-85 deg: "
+          f"4 corners homography mean {np.mean(e4):.2f} / max {max(e4):.2f} mm; "
+          f"3 corners (C4 untaught) mean {np.mean(e3):.2f} / max {max(e3):.2f} mm; "
+          f"forced affine fallback mean {np.mean(ea):.1f} / max {max(ea):.1f} mm (warned, confidence <= 0.6)")
+    assert max(e3) < 5.0, e3
 
 
 def test_rectify():
@@ -238,6 +269,7 @@ def test_corner_spots():
 if __name__ == "__main__":
     test_corner_spots()
     test_prop_mapping()
+    test_id_convention_unknown_size()
     test_rectify()
     run("aruco")
     run("color", max_mm=8.0, mean_mm=2.5)  # Post-it centres/edges are softer than ArUco corners: 1-2/25 scenes 5-6 mm
