@@ -50,6 +50,6 @@ The API moves a real arm. Supervise first motions, keep the power cutoff in reac
 ## Supabase (team project `hebbian-robotics-v1`, ref `vtokouswglowudgwbyzd`, eu-west-1)
 
 - Owner: Mabel (schema in her branch `mabel/med-safety-arm`: `episodic_memory`, `safety_rules`, `audit_logs`).
-- Clamp writes rows tagged `[Clamp]` into `episodic_memory` (app/server/memory.ts). Env: `SUPABASE_URL`, `SUPABASE_KEY` in `app/.env` (server only; the anon role has no table grants, so a secret key is needed; never commit it).
+- Clamp cloud writes are OFF (Mabel, 12:15: "one writer, no direct PostgREST access"). Her DéjàUndo integration reads Clamp's events over `/api/buddy` and keeps the `[Clamp]` daily-count format. app/server/memory.ts stays dormant unless SUPABASE_URL/KEY are set; only enable after Mabel agrees.
 - MCP: `.mcp.json` adds the official Supabase MCP, project-scoped and **read-only** (Claude Code asks to approve it; sign in via `/mcp`). Codex: add the same URL in your Codex MCP config. Schema changes go through Mabel.
 - CLI: `brew install supabase/tap/supabase && supabase login`.
