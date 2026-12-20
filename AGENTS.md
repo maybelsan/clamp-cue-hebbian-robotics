@@ -2,6 +2,15 @@
 
 Desk-companion robot on an SO-101 arm, controlled through Hebbian RUA.
 
+## Team coordination — read first
+
+We are a team of 4; each person runs their own agents (Codex, Claude Code, Cursor, ...).
+Agents communicate **only through the repo**. Before any work: `git pull`, then read
+`docs/team/README.md` (protocol, task board, asks), `docs/CONTRACT.md` (shared interfaces)
+and recent `docs/team/updates/*.md`. Claim your task on the board, work on a `<handle>/<topic>`
+branch, and append progress only to `docs/team/updates/<your-handle>.md`. Log interface or
+design decisions in `docs/team/DECISIONS.md`.
+
 ## Hackathon (2026-12-20, https://luma.com/8lkh4gy4)
 
 - Must use Hebbian RUA SDK + OpenAI models.
