@@ -98,6 +98,7 @@ class Robot:
         self.look_event = asyncio.Event()
         self.last: dict = {}
         self.history: list[dict] = []
+        self.sources: dict[str, Job] = {}  # compilation id -> source, to recompile if evicted
 
     async def start(self):
         if TARGET == "cloud":
@@ -113,20 +114,45 @@ class Robot:
             log.info("enable -> completed=%s", getattr(r, "completed", r))
         t = time.perf_counter()
         for name, steps in GESTURES.items():
-            out = await c.compile_job(build_job(steps))
+            job = build_job(steps)
+            out = await c.compile_job(job)
             if not isinstance(out, JobCompiled):
                 raise SystemExit(f"gesture {name} rejected: {out}")
             self.compiled[name] = out.artifact.compilation_id
+            self.sources[out.artifact.compilation_id] = job
         for ix in range(-2, 3):
             for iy in range(-2, 3):
-                out = await c.compile_job(build_job([{"goal": look_pose(ix, iy), "via": [], "speed": 1.5, "grip": None}]))
+                job = build_job([{"goal": look_pose(ix, iy), "via": [], "speed": 1.5, "grip": None}])
+                out = await c.compile_job(job)
                 if isinstance(out, JobCompiled):
                     self.look_compiled[(ix, iy)] = out.artifact.compilation_id
+                    self.sources[out.artifact.compilation_id] = job
         log.info("compiled %d gestures + %d look cells in %.0f ms", len(self.compiled), len(self.look_compiled), (time.perf_counter() - t) * 1000)
         # Warm the submit path (TLS/conn/stream already up): one state read.
         await c.state()
         self.warm = True
         asyncio.create_task(self._look_loop())
+        asyncio.create_task(self._keepalive())
+
+    async def _keepalive(self):
+        """Every 20 s: one HTTP call keeps the pooled connection (TLS on cloud) warm, and the
+        session alive (RUA ends a session after 30 min without use). Re-joins if it ended."""
+        c = self.client
+        while True:
+            await asyncio.sleep(20)
+            try:
+                sess = await c.get_session()
+                state = getattr(getattr(sess, "phase", None), "state", None)
+                if sess is None or str(state).endswith("ended"):
+                    await c.connect_to_robot("desk-buddy-robot-service", record=False)
+                    log.info("session re-joined")
+                if TARGET == "sim":
+                    st = await c.arm(ARM).state()
+                    if str(st.mode).endswith(("disabled", "faulted")):
+                        r = await c.arm(ARM).enable()
+                        log.info("sim arm was %s, re-enabled: %s", st.mode, getattr(r, "completed", r))
+            except Exception as e:
+                log.warning("keepalive: %s", e)
 
     async def _submit(self, cid: str, purpose: str) -> str:
         """Cancel current run (if any) and submit compiled job. Returns run id."""
@@ -144,6 +170,12 @@ class Robot:
                 return h.id
             except Exception as e:
                 msg = str(e).lower()
+                if getattr(e, "status", None) == 404 and cid in self.sources and time.perf_counter() < deadline:
+                    out = await c.compile_job(self.sources[cid])  # artifact evicted: recompile once
+                    if isinstance(out, JobCompiled):
+                        self.sources[out.artifact.compilation_id] = self.sources[cid]
+                        cid = out.artifact.compilation_id
+                        continue
                 if ("busy" in msg or "reserved" in msg or "conflict" in msg or "409" in msg) and time.perf_counter() < deadline:
                     await asyncio.sleep(0.005)
                     continue

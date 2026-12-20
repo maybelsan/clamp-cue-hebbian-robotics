@@ -119,6 +119,13 @@ export class LiveSession {
     }
   }
 
+  // Instant Connect: the Live session already started from a ticket; attach our sideband to it.
+  adopt(upstreamId: string) {
+    this.upstreamId = upstreamId;
+    this.starting = false;
+    this.attaching = this.attachSideband();
+  }
+
   private async attachSideband() {
     const t0 = performance.now();
     try {

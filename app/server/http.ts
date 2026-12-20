@@ -3,7 +3,8 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { Settings } from './config.ts';
 import type { Gateway } from './openai.ts';
-import { MODEL, record } from './protocol.ts';
+import { MODEL, record, sessionConfiguration } from './protocol.ts';
+import type { Mode } from '../shared/types.ts';
 import { SampleError, publicError } from './errors.ts';
 import { LiveSession } from './session.ts';
 import { barks, director, latencyStats, tuning, waitForBarks } from './director.ts';
@@ -96,6 +97,9 @@ export function createHttpApp(
   const sessions = new Map<string, LiveSession>();
   let active: LiveSession | undefined;
   let starts: number[] = [];
+  let prepares: number[] = [];
+  const tickets = new Map<string, { owner: string; operationId: string; mode: Mode; expires: number }>();
+  const instantConnect = process.env.BUDDY_INSTANT_CONNECT === '1';
   let shuttingDown = false;
   const gc = setInterval(() => {
     for (const [id, owner] of owners) if (owner.expires < Date.now() && !owner.current) owners.delete(id);
@@ -221,6 +225,7 @@ export function createHttpApp(
           backendModel: settings.backendModel,
           maxSessionSeconds: settings.maxSessionSeconds,
           warp: true,
+          instantConnect,
           nudgePath: tuning.nudgePath,
         });
         return;
@@ -258,6 +263,96 @@ export function createHttpApp(
         session.cancelStart();
         const result = await session.stop('Stop requested');
         json(res, 200, session.rejectedBeforeCreation ? { type: 'cancelled' } : result);
+        return;
+      }
+      if (url.pathname === '/api/connections') {
+        if (!instantConnect) throw new SampleError(404, 'not_found', 'Instant Connect is off.');
+        if (
+          !['mode,operationId,sdp', 'dcid,mode,operationId,sdp'].includes(
+            Object.keys(payload).sort().join(','),
+          ) ||
+          (payload.dcid !== undefined &&
+            (!Number.isInteger(payload.dcid) ||
+              (payload.dcid as number) < 0 ||
+              (payload.dcid as number) > 65534)) ||
+          !['responses', 'client'].includes(String(payload.mode)) ||
+          typeof payload.sdp !== 'string' ||
+          !payload.sdp.startsWith('v=0') ||
+          typeof payload.operationId !== 'string' ||
+          !uuid.test(payload.operationId)
+        )
+          throw new SampleError(
+            400,
+            'invalid_connection_request',
+            'Expected a mode, operationId, and SDP offer.',
+          );
+        if (!settings.apiKey) throw new SampleError(503, 'key_missing', 'The server has no OPENAI_API_KEY.');
+        if (shuttingDown) throw new SampleError(503, 'shutting_down', 'The server is shutting down.');
+        prepares = prepares.filter((time) => Date.now() - time < 60000);
+        if (prepares.length >= 10)
+          throw new SampleError(429, 'prepare_limit', 'Too many connection tickets. Wait one minute.');
+        prepares.push(Date.now());
+        const t0 = performance.now();
+        const ticket = await gateway.connect(
+          sessionConfiguration(payload.mode as Mode, settings.backendModel),
+          payload.sdp,
+          payload.dcid as number | undefined,
+        );
+        director.latency('live_ticket', performance.now() - t0);
+        tickets.set(ticket.id, {
+          owner: id,
+          operationId: payload.operationId,
+          mode: payload.mode as Mode,
+          expires: (ticket.expires_at || Date.now() / 1000 + 300) * 1000,
+        });
+        for (const [key, value] of tickets)
+          if (value.expires < Date.now() || tickets.size > 16) tickets.delete(key);
+        res.writeHead(201, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'private, no-store',
+        });
+        res.end(JSON.stringify({ id: ticket.id, sdp: ticket.transport.sdp, expiresAt: ticket.expires_at }));
+        return;
+      }
+      if (url.pathname === '/api/connections/attach') {
+        const ticketId = typeof payload.ticket === 'string' ? payload.ticket : '';
+        const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId : '';
+        const ticket = tickets.get(ticketId);
+        if (
+          Object.keys(payload).sort().join(',') !== 'operationId,sessionId,ticket' ||
+          typeof payload.operationId !== 'string' ||
+          !uuid.test(payload.operationId) ||
+          !/^[\w-]{1,128}$/.test(sessionId) ||
+          !ticket ||
+          ticket.owner !== id ||
+          ticket.operationId !== payload.operationId
+        )
+          throw new SampleError(
+            400,
+            'invalid_attach_request',
+            'Expected a known ticket, operationId and sessionId.',
+          );
+        if (owner.operations.has(payload.operationId))
+          throw new SampleError(409, 'duplicate_operation', 'This startup operation was already used.');
+        if (active && !active.isTerminal)
+          throw new SampleError(409, 'session_busy', 'This sample allows one active session at a time.');
+        tickets.delete(ticketId);
+        owner.operations.add(payload.operationId);
+        if (owner.operations.size > 32) owner.operations.delete(owner.operations.values().next().value!);
+        const session = new LiveSession(id, ticket.mode, settings, gateway);
+        active = session;
+        owner.current = { operation: payload.operationId, session };
+        sessions.set(session.id, session);
+        void session.done.then(() => {
+          if (active === session) active = undefined;
+          const timer = setTimeout(() => {
+            sessions.delete(session.id);
+            if (owner.current?.session === session) owner.current = undefined;
+          }, 30000);
+          timer.unref();
+        });
+        session.adopt(sessionId);
+        json(res, 201, { id: session.id });
         return;
       }
       if (url.pathname !== '/api/sessions') throw new SampleError(404, 'not_found', 'Endpoint not found.');
@@ -364,6 +459,8 @@ export function createHttpApp(
         ws.send(
           JSON.stringify({ type: 'pong', t: typeof value.t === 'number' ? value.t : 0, st: Date.now() }),
         );
+      else if (value.type === 'live_sent' && typeof value.event_id === 'string')
+        director.onLiveSent(value.event_id, value.ok === true);
       else if (value.type === 'trigger' && typeof value.state === 'string' && BUDDY_STATES.has(value.state))
         director.force(value.state as BuddyState);
     });

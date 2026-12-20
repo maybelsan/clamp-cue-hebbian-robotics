@@ -446,10 +446,18 @@ export class Director {
         delegation_id: null,
         content,
       });
-      const events = [mk('session.thinking.append', note), mk('session.instructions.append', instruction)];
-      noteId = events[0].event_id;
-      nudgeId = events[1].event_id;
-      this.broadcast({ type: 'live_events', events, t: Date.now() });
+      // One {"type":"live","event":...} frame per event, each <= 1024 bytes (contract section 2).
+      for (const ev of [
+        mk('session.thinking.append', note),
+        mk('session.instructions.append', instruction),
+      ]) {
+        while (Buffer.byteLength(JSON.stringify({ type: 'live', event: ev })) > 1024)
+          ev.content = ev.content.slice(0, Math.floor(ev.content.length * 0.9));
+        this.dcPending.set(ev.event_id, { t0, type: ev.type, content: ev.content });
+        this.broadcast({ type: 'live', event: ev });
+        if (ev.type === 'session.thinking.append') noteId = ev.event_id;
+        else nudgeId = ev.event_id;
+      }
     } else {
       noteId = this.live.append('session.thinking.append', note);
       nudgeId = this.live.append('session.instructions.append', instruction);
@@ -458,6 +466,17 @@ export class Director {
     if (nudgeId) this.pendingAcks.set(nudgeId, { t0, hop: `live_nudge_ack_${tuning.nudgePath}` });
     this.speechSince = t0;
     this.audioSince = t0;
+  }
+  private dcPending = new Map<string, { t0: number; type: string; content: string }>();
+  // Browser ack for a forwarded data-channel event; ok:false -> resend on the sideband.
+  onLiveSent(eventId: string, ok: boolean) {
+    const p = this.dcPending.get(eventId);
+    if (!p) return;
+    this.dcPending.delete(eventId);
+    if (ok) this.latency('live_dc_sent', epoch() - p.t0);
+    else if (this.live)
+      this.live.append(p.type as 'session.thinking.append' | 'session.instructions.append', p.content);
+    if (this.dcPending.size > 64) this.dcPending.clear();
   }
   private hasBrowser: () => boolean = () => false;
   setBrowserPresence(fn: () => boolean) {

@@ -10,6 +10,7 @@ export interface ConsoleConfig {
   maxSessionSeconds: number;
   warp?: boolean; // server forwards optional dcid as transport.dcid
   nudgePath?: 'sideband' | 'datachannel';
+  instantConnect?: boolean; // POST /api/connections + /api/connections/attach
 }
 
 export type ConsoleEvent =

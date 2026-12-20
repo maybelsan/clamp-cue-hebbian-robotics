@@ -10,6 +10,11 @@ export interface CreatedSession {
   session: { id: string };
   transport: { type: 'webrtc'; sdp: string };
 }
+export interface ConnectionTicket {
+  id: string;
+  expires_at: number;
+  transport: { type: 'webrtc'; sdp: string };
+}
 export interface Sideband {
   send(event: WireEvent): void;
   close(): void;
@@ -19,6 +24,7 @@ export interface Gateway {
   create(session: Record<string, unknown>, sdp: string, dcid?: number): Promise<CreatedSession>;
   attach(id: string, onEvent: (event: WireEvent) => void, onDisconnect: () => void): Promise<Sideband>;
   hangup(id: string): Promise<void>;
+  connect(session: Record<string, unknown>, sdp: string, dcid?: number): Promise<ConnectionTicket>;
 }
 
 export function createGateway(settings: Settings): Gateway {
@@ -101,6 +107,21 @@ export function createGateway(settings: Settings): Gateway {
           else if (!intentionalClose) onDisconnect();
         });
       });
+    },
+    // Instant Connect: ticket with the full session config (automatic startup on ICE).
+    async connect(session, sdp, dcid) {
+      const transport = dcid === undefined ? { type: 'webrtc', sdp } : { type: 'webrtc', sdp, dcid };
+      const result = await client.post<ConnectionTicket>('/live/connections', {
+        body: { session, transport },
+      });
+      if (
+        typeof result?.id !== 'string' ||
+        !result.id ||
+        typeof result.transport?.sdp !== 'string' ||
+        !result.transport.sdp.startsWith('v=0')
+      )
+        throw new Error('Invalid Live connection ticket.');
+      return result;
     },
     async hangup(id) {
       await client.post<void>(`/live/sessions/${encodeURIComponent(id)}/hangup`, { timeout: 5000 });
