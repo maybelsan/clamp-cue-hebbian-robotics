@@ -3,7 +3,7 @@ import type { ConsoleConfig, ConsoleEvent, Phase } from '../shared/types.ts';
 import { duckWhileBarking, preloadBarks, unlockAudio } from './barks.ts';
 import { BuddySocket } from './buddy.ts';
 import type { BarkTiming } from './buddy.ts';
-import { Compositor, getCameraAndMic, insertableStreams, pumpFrames } from './media.ts';
+import { Compositor, getCameraAndMic, isDriveHop, insertableStreams, pumpFrames } from './media.ts';
 import { BrowserSession } from './session.ts';
 import { emptyState, reduceEvent } from './state.ts';
 import type { ViewState } from './state.ts';
@@ -101,7 +101,10 @@ export function App() {
         setDirector((d) => (d && d.t > msg.t ? d : { state: msg.state, detail: d?.detail || '', t: msg.t }));
       },
       director: (msg) => setDirector({ state: msg.state, detail: msg.detail, t: msg.t }),
-      latency: (msg) => setHops((h) => ({ ...h, [msg.hop]: { ms: msg.ms, at: Date.now() } })),
+      latency: (msg) => {
+        if (isDriveHop(msg.hop)) compositor.current?.noteDrive();
+        setHops((h) => ({ ...h, [msg.hop]: { ms: msg.ms, at: Date.now() } }));
+      },
       live: (event) => session.current?.sendLiveEvent(event) || '',
       rtt: setRtt,
       status: setWsOpen,
