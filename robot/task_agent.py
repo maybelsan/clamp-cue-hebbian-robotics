@@ -216,6 +216,9 @@ class CappedTools(AgentRobotTools):
 
     async def _look_survey(self, call: RobotToolCall) -> RobotToolResult:
         cams: dict[str, bytes] = {}
+        if self.survey_camera is None:  # fixed overview camera only: a sweep shows nothing new
+            text = "No arm camera on this robot: the overview image in the observation is the whole view. Decide from it."
+            return RobotToolResult(call, text, is_error=False, data={"survey": []})
         arm = self.server.arm(self.arm)
         for label, d in zip(("left", "centre", "right"), SURVEY_PANS):
             j = [HOME_J[0] + self.pan_offset_deg + d, *HOME_J[1:]]
@@ -330,7 +333,7 @@ async def run_task(client, arm: str, cameras: list[str], instruction: str, *, pa
         robot.task = lifecycle
         robot.steps = steps
         robot.pan_offset_deg = pan_offset_deg
-        robot.survey_camera = next((c for c in cameras if "wrist" in c), cameras[0] if cameras else None)
+        robot.survey_camera = next((c for c in cameras if "wrist" in c), None)  # sweeping only helps an arm camera
 
         async def prefetch_survey_pose():
             """Move to the survey pose (wrist camera on the table) while the FIRST model call runs."""

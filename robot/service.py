@@ -562,7 +562,8 @@ class Robot:
             await self._preempt()
             self.run_id, self.run_kind, self.look_cell = None, "task", None
         cameras = [c for c in os.environ.get("TASK_CAMERAS", "").split(",") if c] or (
-            ["host10_arm12_wrist"] if TARGET == "cloud" else ["sim_overview", "sim_wrist"]
+            # host10_arm12_wrist is the OTHER team's arm camera (13:40 finding); ours exposes only `overview`.
+            ["overview"] if TARGET == "cloud" else ["sim_overview", "sim_wrist"]
         )
         self.task_status = {"state": "running", "instruction": instruction, "t_recv": t_recv, "t0": t0}
         self.task = asyncio.create_task(
@@ -606,7 +607,8 @@ class Robot:
 ROBOT = Robot()
 
 ARMCAM = os.environ.get("ARMCAM", "cloud")  # cloud | sim | off
-CAM_NAMES = {"cloud": "host10_arm12_wrist", "sim": "sim_wrist"}
+# Cloud default is `overview` (table + cup); host10_arm12_wrist belongs to another team's arm.
+CAM_NAMES = {"cloud": os.environ.get("ARMCAM_CAMERA", "overview"), "sim": os.environ.get("ARMCAM_CAMERA", "sim_wrist")}
 CAM_MAX_AGE_S = 5.0
 
 
