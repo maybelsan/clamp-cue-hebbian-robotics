@@ -73,6 +73,28 @@ def load_spots(pan_offset_deg: float = 0.0) -> dict[str, dict]:
     return spots
 
 
+def direct_route(instruction: str, spots: dict) -> dict | None:
+    """Fixed demo routes between taught spots, decided without a model turn."""
+    if "PICK" not in spots:
+        return None
+    if DIRECT_RETURN.search(instruction):
+        return {"pick_spot": "HANDOFF", "place_spot": "PICK"}
+    if DIRECT_FETCH.search(instruction):
+        return {"pick_spot": "PICK", "place_spot": "HANDOFF"}
+    return None
+
+
+def spots_prompt(spots: dict) -> str:
+    if not spots:
+        return ""
+    listed = ", ".join(f"{n} at ({s['xyz_mm'][0]:.0f}, {s['xyz_mm'][1]:.0f}) mm" for n, s in sorted(spots.items()))
+    return (
+        f"TAUGHT TABLE SPOTS (base frame): {listed}. If the user means the prop on the PICK spot, call "
+        "pick_and_place with pick_spot='PICK' (no need to locate it in the image); hand-overs go to "
+        "place_spot='HANDOFF'; 'put it back' = pick_spot='HANDOFF', place_spot='PICK'. "
+    )
+
+
 def handoff_xyz(pan_offset_deg: float) -> list[float]:
     """Fixed HANDOFF spot on the table in front of the user (base frame, metres)."""
     raw = os.environ.get("TASK_HANDOFF_XYZ")
@@ -387,6 +409,25 @@ async def run_task(client, arm: str, cameras: list[str], instruction: str, *, pa
         robot.steps = steps
         robot.pan_offset_deg = pan_offset_deg
         robot.survey_camera = next((c for c in cameras if "wrist" in c), None)  # sweeping only helps an arm camera
+        spots = load_spots(pan_offset_deg)
+
+        direct = direct_route(instruction, spots) if DIRECT_SPOTS else None
+        if direct is not None:  # hero path: taught spots, no vision, no model turn
+            res = (await robot.execute([RobotToolCall(f"direct-{uuid4().hex[:8]}", "pick_and_place", direct)]))[0]
+            data = res.data if isinstance(res.data, dict) else {}
+            done = data.get("phase", {}).get("state") == "completed"
+            held = gripper_held(data, CLOSE_STEP)
+            run_ms = round((time.perf_counter() - t_start) * 1000)
+            summary = (
+                ("Here you go." if direct["place_spot"] == "HANDOFF" else "Put it back.")
+                + ("" if held or not done else " (I didn't feel anything in the gripper, check it.)")
+                if done
+                else f"Couldn't finish the move: {res.text[:200]}"
+            )
+            lifecycle.outcome = TaskOutcome("succeeded" if done else "failed")
+            lifecycle.detail = summary
+            return {"ok": done, "outcome": "succeeded" if done else "failed", "summary": summary, "run_ms": run_ms,
+                    "turns": 0, "direct": direct, "held": held, "steps": steps}
 
         async def prefetch_survey_pose():
             """Move to the survey pose (wrist camera on the table) while the FIRST model call runs."""
@@ -423,6 +464,7 @@ async def run_task(client, arm: str, cameras: list[str], instruction: str, *, pa
                 if cal is not None
                 else ""
             )
+            + spots_prompt(spots)
             + "Robot context: " + json.dumps(context)
         )
         tools = OpenAIRobotTools(robot)
