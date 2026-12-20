@@ -38,6 +38,7 @@ GitHub link. Finals 18:00 (3 min pitch + 2 min Q&A).
 re-merge) → submission GitHub link · 15:15 code freeze · 15:30 record 1-min video · 16:30 posts out · 17:00 submit.
 
 ## Board
+- Mabel / codex/gatekeep-submission — combined console and rehearsal verification.
 
 | Task | Owner | Branch | Status | Notes |
 | --- | --- | --- | --- | --- |

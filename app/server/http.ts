@@ -145,7 +145,9 @@ export function createHttpApp(
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader(
       'Permissions-Policy',
-      'microphone=(self), camera=(self), display-capture=(self), geolocation=(), payment=(), speaker-selection=(self)',
+      process.env.GATEKEEP_DESK === '1'
+        ? 'microphone=(self "http://127.0.0.1:8081"), camera=(self "http://127.0.0.1:8081"), display-capture=(self), geolocation=(), payment=(), speaker-selection=(self)'
+        : 'microphone=(self), camera=(self), display-capture=(self), geolocation=(), payment=(), speaker-selection=(self)',
     );
     res.setHeader('Cache-Control', 'no-store');
     try {

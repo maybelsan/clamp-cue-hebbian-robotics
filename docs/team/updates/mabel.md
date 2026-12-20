@@ -4,3 +4,5 @@
 - Run `bash integration/run.sh` for the detector with its own robot transport disabled. The memory decision comes before the SO-101 simulation. For an independent simulator-only instance on the same laptop, run `bash integration/run.sh --follow-buddy` to read the section 2 WebSocket. It observes only. It cannot suppress a separate running app's commands.
 - An open A check silences focus cues. Returning to work prompts confirmation. Only the operator can log A. B is off plan for this scene, X is restricted. The focus joke only plays outside the check. Use empty boxes and a marked table. No medical, feeding or human contact task is connected.
 - 12:15 SGT · Codex · Updated the local pin to ab1c196. The shared API matches the [Clamp] daily-count format in app/server/memory.ts and discards detail and bark text. Leave SUPABASE_URL and SUPABASE_KEY unset. One writer, no direct PostgREST access.
+
+- Codex · Combined Gatekeep desk and Clamp in `codex/gatekeep-submission`. Signed medication checks use the rehearsal round. 18 tests passed. The console returned BLOCK for X. Desktop helper off in desk mode. No hardware test.

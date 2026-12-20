@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 276" width="1000" height="276" font-family="Arial, sans-serif">
+<title>Gatekeep — Clamp checks box A on the desk</title>
+<defs>
+  <linearGradient id="desk"><stop stop-color="#102d2a"/><stop offset="1" stop-color="#23564d"/></linearGradient>
+  <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#a6d0bf" opacity=".19"/></pattern>
+</defs>
+<rect width="1000" height="276" rx="22" fill="url(#desk)"/>
+<rect x="520" width="460" height="276" fill="url(#dots)"/>
+<g transform="translate(48 48)">
+  <circle cx="6" cy="6" r="5" fill="#dcfc7a"/>
+  <text x="23" y="11" font-size="14" letter-spacing="2" font-weight="bold" fill="#dcfc7a">PHYSICAL AI  /  SINGAPORE</text>
+  <text y="107" font-size="90" font-weight="bold" letter-spacing="-5" fill="#f6f8ed">Gatekeep</text>
+  <text y="160" font-size="25" fill="#cbe3dc">Same desk. Same request. Different answer.</text>
+</g>
+<!-- Arm artwork from dashboard/desk.html -->
+<g transform="translate(538 3)" fill="none" stroke-linejoin="round">
+<defs>
+<linearGradient id="shell" x2=".6" y2="1"><stop stop-color="#ffffff"/><stop offset="1" stop-color="#b6ccc3"/></linearGradient>
+<linearGradient id="side" x2="0" y2="1"><stop stop-color="#70978c"/><stop offset="1" stop-color="#365e58"/></linearGradient>
+<g id="hinge"><circle r="23" fill="#102c2c" stroke="#d7e7dd" stroke-width="2"/><circle r="16" stroke="#62877c" stroke-width="3"/><circle r="9" fill="#caddd4"/><circle r="4" fill="#33544d"/></g>
+</defs>
+<g stroke="#abdfcd" opacity=".34"><path d="M13 204l173-32 236 37-169 46z"/><path d="M138 181l239 38M85 192l245 39M97 220l161-37M175 238l166-42" stroke-dasharray="3 5"/><ellipse cx="308" cy="206" rx="77" ry="23" stroke-dasharray="6 6"/></g>
+<ellipse cx="308" cy="211" rx="56" ry="15" fill="#0e2927" opacity=".72"/>
+<path d="M255 193v13c0 19 107 19 107 0v-13" fill="url(#side)"/>
+<ellipse cx="308.5" cy="193" rx="53.5" ry="14" fill="url(#shell)"/>
+<path d="M270 170v21c0 13 77 13 77 0v-21" fill="#102b2b"/><ellipse cx="308.5" cy="170" rx="38.5" ry="10" fill="#84a49b"/>
+<path d="M278 180v-31l-53-87 35-20 66 99v35Z" fill="url(#side)" stroke="#173c36" stroke-width="3"/>
+<path d="M303 157L234 61" stroke="#eff4ee" stroke-width="44" stroke-linecap="round"/>
+<path d="M295 145L243 73" stroke="#8aa49d" stroke-width="14" stroke-linecap="round"/>
+<path d="M293 145L241 73" stroke="#365b52" stroke-width="8" stroke-linecap="round"/>
+<use href="#hinge" x="304" y="155"/>
+<path d="M240 48Q222 19 197 32L116 70Q102 77 111 97L129 109 252 65Z" fill="url(#side)" stroke="#12312e" stroke-width="3"/>
+<path d="M229 55L123 91" stroke="url(#shell)" stroke-width="36" stroke-linecap="round"/>
+<path d="M203 65l-54 18" stroke="#34594f" stroke-width="8" stroke-linecap="round"/>
+<path d="M211 44Q141 28 115 72" stroke="#112523" stroke-width="4"/>
+<path d="M215 45Q142 30 118 75" stroke="#98c2ab" stroke-width="1.5"/>
+<use href="#hinge" x="230" y="54"/>
+<path d="M104 94h36v40h-36z" fill="url(#side)"/>
+<path d="M100 94h32v37h-32z" fill="url(#shell)"/><use href="#hinge" transform="translate(119 90) scale(.82)"/>
+<rect x="94" y="125" width="49" height="14" rx="5" fill="#0d2925"/><rect x="98" y="128" width="12" height="4" rx="2" fill="#d8ff6c"/>
+<path d="M106 140l-21 12v17m47-29 20 12v17" stroke="#101c1c" stroke-width="11" stroke-linecap="round"/>
+<path d="M106 139l-22 12v17m47-29 20 12v17" stroke="#b1cfc1" stroke-width="5" stroke-linecap="round"/>
+<ellipse cx="117" cy="215" rx="57" ry="10" fill="#102e2b" opacity=".75"/>
+<g id="box"><path d="M89 174l36-7 24 8-37 8z" fill="#edffb6"/><path d="M89 174l23 9v37l-23-10z" fill="#9db94b"/><path d="M112 183l37-8v37l-37 8z" fill="#dcfc7a"/><text id="letter" transform="translate(131 208) skewY(-12)" font-family="system-ui" font-weight="800" text-anchor="middle" font-size="25" fill="#163931">A</text></g>
+</g>
+</svg>

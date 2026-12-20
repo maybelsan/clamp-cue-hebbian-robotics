@@ -25,3 +25,7 @@ Format: `HH:MM SGT · who · decision · why`
 - 12:50 · felix (agent RESEARCH) · Decisions API measured from SG: p50 281 ms predicate / 292 choice / 306 both-in-one (floor = 127–177 ms network + ~160 ms server). No regional or priority speedup. Google gemini-decision-1 ~325 ms independent; others ≥ 0.5 s. → No cloud call on trigger→gesture. Plan: (a) "talking to Clamp?" local (head yaw + speaking + name), Decisions only when unsure; (b) talk-back gestures from a local keyword map, native Live `triggers` (decision.event) as override; (c) speculative roast via Responses gpt-6-luna (first token ~425 ms) started at dwell start
 - 13:05 · felix · Operator: workspace is clear and supervised → task agent is decisive (search for unseen objects, retry), only hard rule = never aim at/push a person. Simple motions use the instant `gesture` tool; `robot_task` only for objects. Stop only on explicit stop words
 - 13:15 · felix · Task speed: reasoning effort `none` (terra 2.6 s/call vs 5–7 s default), fewer bigger moves; next = pick_and_place skill. All measured research consolidated in docs/RESEARCH.md
+
+## Combined submission
+
+Use `npm run desk` with the local rehearsal. Sign the exact JSON body with the private operator secret. Only the rehearsal processes these requests. A simulated verdict never dispatches motion. Keep hardware launches separate.

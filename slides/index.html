@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gatekeep — Pitch Deck</title>
+  <style>
+    :root {
+      --bg: #fafafa;
+      --surface: #ffffff;
+      --surface-subtle: #f4f4f5;
+      --ink: #09090b;
+      --muted: #71717a;
+      --border: #e4e4e7;
+      --accent: #18181b;
+      --green-bg: #ecfdf5;
+      --green-ink: #047857;
+      --red-bg: #fef2f2;
+      --red-ink: #b91c1c;
+      --amber-bg: #fffbeb;
+      --amber-ink: #b45309;
+    }
+    html.dark {
+      --bg: #09090b;
+      --surface: #111113;
+      --surface-subtle: #18181b;
+      --ink: #fafafa;
+      --muted: #a1a1aa;
+      --border: #27272a;
+      --accent: #fafafa;
+      --green-bg: #052e16;
+      --green-ink: #6ee7b7;
+      --red-bg: #450a0a;
+      --red-ink: #fca5a5;
+      --amber-bg: #451a03;
+      --amber-ink: #fcd34d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: background 180ms ease, color 180ms ease;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .progress {
+      height: 2px;
+      background: var(--border);
+      width: 100%;
+    }
+    .progress-fill {
+      height: 100%;
+      background: var(--ink);
+      transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 16px 32px;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .brand { font-weight: 600; color: var(--ink); letter-spacing: -0.02em; }
+    .controls { display: flex; gap: 8px; align-items: center; }
+    button {
+      font: inherit;
+      background: var(--surface);
+      color: var(--ink);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: transform 100ms ease, border-color 140ms ease, background 140ms ease;
+    }
+    button:hover { border-color: var(--muted); }
+    button:active { transform: scale(0.98); }
+    main {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 32px 48px;
+    }
+    .slide {
+      display: none;
+      width: 100%;
+      max-width: 1040px;
+      animation: fadeUp 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .slide.active { display: block; }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .eyebrow {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin-bottom: 12px;
+    }
+    h1 {
+      font-size: clamp(34px, 4.4vw, 56px);
+      line-height: 1.06;
+      letter-spacing: -0.035em;
+      font-weight: 650;
+      margin: 0 0 18px;
+    }
+    .lead {
+      font-size: 19px;
+      line-height: 1.5;
+      color: var(--muted);
+      max-width: 680px;
+      margin: 0 0 32px;
+    }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      transition: border-color 150ms ease, background 150ms ease;
+    }
+    .card.interactive { cursor: pointer; }
+    .card.interactive:hover { border-color: var(--muted); }
+    .card.selected { border-color: var(--ink); background: var(--surface-subtle); }
+    .card-title { font-size: 15px; font-weight: 600; margin: 8px 0 6px; letter-spacing: -0.01em; }
+    .card-body { font-size: 14px; line-height: 1.5; color: var(--muted); margin: 0; }
+    .pill {
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+    }
+    .pill-allow { background: var(--green-bg); color: var(--green-ink); }
+    .pill-block { background: var(--red-bg); color: var(--red-ink); }
+    .pill-intervene { background: var(--amber-bg); color: var(--amber-ink); }
+    .zone-box {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+      text-align: center;
+      background: var(--surface);
+    }
+    .table-row {
+      display: grid;
+      grid-template-columns: 1fr 1.2fr;
+      gap: 16px;
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+      font-size: 15px;
+    }
+    .table-row:last-child { border-bottom: none; }
+    .stat { font-size: 40px; font-weight: 650; letter-spacing: -0.04em; margin-bottom: 6px; }
+    footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 14px 32px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .dots { display: flex; gap: 6px; }
+    .dot {
+      width: 18px;
+      height: 4px;
+      border-radius: 2px;
+      background: var(--border);
+      cursor: pointer;
+      transition: background 150ms ease, width 150ms ease;
+    }
+    .dot.active { background: var(--ink); width: 28px; }
+  </style>
+</head>
+<body>
+  <div class="progress"><div class="progress-fill" id="progress-fill"></div></div>
+  <header>
+    <div class="brand">Gatekeep <span class="mono" style="color:var(--muted); font-weight:400;">/ Clamp · SO-101</span></div>
+    <div class="controls">
+      <button onclick="prev()">← Prev</button>
+      <button onclick="next()">Next →</button>
+      <button onclick="toggleTheme()" id="theme-btn">Dark</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- SLIDE 1: HOOK & TEAM -->
+    <section class="slide active" data-title="Hook & Team">
+      <div class="eyebrow mono">01 / Hook &amp; Team</div>
+      <h1>“Did I finish that, or just pick up the box?”</h1>
+      <p class="lead">Meet Clamp, a desk robot that remembers where you left off. In our rehearsal, a label opens a check. Only you can confirm it.</p>
+      <div class="grid-3" style="margin-bottom: 20px;">
+        <div class="zone-box">
+          <div class="mono" style="font-size:12px; color:var(--muted);">ZONE 01</div>
+          <div class="card-title">FAR</div>
+          <div class="card-body">Left quarter of the image</div>
+        </div>
+        <div class="zone-box">
+          <div class="mono" style="font-size:12px; color:var(--muted);">ZONE 02</div>
+          <div class="card-title">ACTIVE</div>
+          <div class="card-body">Middle half · check the label</div>
+        </div>
+        <div class="zone-box">
+          <div class="mono" style="font-size:12px; color:var(--muted);">ZONE 03</div>
+          <div class="card-title">FORBIDDEN</div>
+          <div class="card-body">Right quarter · leave it alone</div>
+        </div>
+      </div>
+      <div class="mono" style="font-size:12px; color:var(--muted);">Health-Tech + AI Builders · Singapore · Hebbian RUA × OpenAI × Supabase</div>
+    </section>
+
+    <!-- SLIDE 2: SINGAPOREAN MORNING (INTERACTIVE) -->
+    <section class="slide" data-title="Problem">
+      <div class="eyebrow mono">02 / The Problem · Click a timestamp</div>
+      <h1>Kaya toast. A video. A forgotten check.</h1>
+      <p class="lead">Three moments from a simulated morning in Singapore. Choose one to see how Clamp responds.</p>
+      <div class="grid-3">
+        <div class="card interactive selected" onclick="selectMorning(0, this)">
+          <span class="mono" style="font-size:12px; color:var(--muted);">08:30</span>
+          <div class="card-title">Kaya toast</div>
+          <p class="card-body">You ask for kaya. Someone shows a box marked tuna.</p>
+        </div>
+        <div class="card interactive" onclick="selectMorning(1, this)">
+          <span class="mono" style="font-size:12px; color:var(--muted);">08:42</span>
+          <div class="card-title">One more video</div>
+          <p class="card-body">A video catches your eye halfway through checking box A.</p>
+        </div>
+        <div class="card interactive" onclick="selectMorning(2, this)">
+          <span class="mono" style="font-size:12px; color:var(--muted);">09:00</span>
+          <div class="card-title">Back at the desk</div>
+          <p class="card-body">You confirmed A earlier, but the desk looks exactly the same. You ask again.</p>
+        </div>
+      </div>
+      <div class="card" style="margin-top:16px; background:var(--surface-subtle);">
+        <span class="mono" style="font-size:11px; color:var(--muted);">GATEKEEP RESPONSE</span>
+        <div id="morning-detail" style="margin-top:6px; font-size:15px; font-weight:500;">
+          The tuna label stops the transfer. Only a matching label can start the simulation.
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 3: SOLUTION (1:1 MAP) -->
+    <section class="slide" data-title="Solution">
+      <div class="eyebrow mono">03 / Solution · Separation of Duties</div>
+      <h1>What makes Clamp change its mind?</h1>
+      <div class="card" style="padding:0; overflow:hidden; margin-top:24px;">
+        <div class="table-row" style="background:var(--surface-subtle); font-size:12px; color:var(--muted);" >
+          <div class="mono">FAILURE MODE</div>
+          <div class="mono">GATEKEEP GUARDRAIL</div>
+        </div>
+        <div class="table-row">
+          <div>The wrong box</div>
+          <div>Compare the scanned label with the requested snack before a simulated transfer.</div>
+        </div>
+        <div class="table-row">
+          <div>A badly timed interruption</div>
+          <div>Hold the focus cue while a check is open. Ask about it when the user returns.</div>
+        </div>
+        <div class="table-row">
+          <div>A repeated request</div>
+          <div>Look up the confirmation in local PostgreSQL. Show its timestamp and stop the repeat.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 4: INTERACTIVE LIVE DEMO -->
+    <section class="slide" data-title="Live Demo">
+      <div class="eyebrow mono">04 / Interactive Demo · Click a stage prompt</div>
+      <h1>Try to trick Clamp.</h1>
+      <div class="grid-3" style="margin-bottom:16px;">
+        <button class="card interactive selected" style="text-align:left;" onclick="simDemo(0, this)">
+          <span class="pill pill-allow mono">ALLOW</span>
+          <div class="card-title">“I want kaya toast”</div>
+          <p class="card-body">Choose plain or dip. Swap the tuna label for kaya.</p>
+        </button>
+        <button class="card interactive" style="text-align:left;" onclick="simDemo(1, this)">
+          <span class="pill pill-block mono">WAIT</span>
+          <div class="card-title">Open a video</div>
+          <p class="card-body">Leave the check unfinished and come back.</p>
+        </button>
+        <button class="card interactive" style="text-align:left;" onclick="simDemo(2, this)">
+          <span class="pill pill-intervene mono">INTERVENE</span>
+          <div class="card-title">Ask for A again</div>
+          <p class="card-body">Confirm A once. Refresh the page and repeat the request.</p>
+        </button>
+      </div>
+      <div class="card" id="demo-console" style="background:var(--surface-subtle);">
+        <div class="mono" style="font-size:12px; color:var(--muted);">ILLUSTRATIVE RESPONSES · SIMULATION</div>
+        <div id="demo-output" class="mono" style="margin-top:8px; font-size:14px; line-height:1.6;">
+          Kaya requested. Tuna stays put. A matching label lets the simulated tray sequence begin.
+
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 5: MARKET & LONGEVITY -->
+    <section class="slide" data-title="Market">
+      <div class="eyebrow mono">05 / Who this could help</div>
+      <h1>The interruption is the point.</h1>
+      <p class="lead">A focus timer can count down. Can a desk companion help you remember what you were doing when it went off?</p>
+      <div class="grid-2">
+        <div class="card">
+          <div class="mono" style="font-size:12px; color:var(--muted);">NOW · REMOTE WORKERS</div>
+          <div class="card-title">Resume a routine</div>
+          <p class="card-body">A timestamp gives you a way to check your own record after a distracting call.</p>
+        </div>
+        <div class="card">
+          <div class="mono" style="font-size:12px; color:var(--muted);">NEXT · LIMITED REACH</div>
+          <div class="card-title">Bring a snack within reach</div>
+          <p class="card-body">Next, test a fixed tray with people who have limited reach. Physical delivery still needs validation.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 6: TRACTION & PROOF -->
+    <section class="slide" data-title="Traction">
+      <div class="eyebrow mono">06 / Try the rehearsal</div>
+      <h1>Same desk. Same request. Different answer.</h1>
+      <div class="grid-3" style="margin-top:24px;">
+        <div class="card">
+          <div class="stat mono">01</div>
+          <div class="card-title">Ask for A</div>
+          <p class="card-body">Start a new round and show A. The check stays open.</p>
+        </div>
+        <div class="card">
+          <div class="stat mono">02</div>
+          <div class="card-title">Get distracted</div>
+          <p class="card-body">Open a video. Come back, show A and choose “Yes, log A”.</p>
+        </div>
+        <div class="card">
+          <div class="stat mono">03</div>
+          <div class="card-title">Ask again</div>
+          <p class="card-body">Reload the desk. Look for the original confirmation time and the stopped request. Empty props only.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="mono">Use ← / → keys to navigate</div>
+    <div class="dots" id="dots"></div>
+    <div class="mono" id="counter">1 / 6</div>
+  </footer>
+
+  <script>
+    const slides = [...document.querySelectorAll(".slide")];
+    const dotsEl = document.getElementById("dots");
+    const counterEl = document.getElementById("counter");
+    const fillEl = document.getElementById("progress-fill");
+    let idx = 0;
+
+    slides.forEach((_, i) => {
+      const d = document.createElement("div");
+      d.className = "dot" + (i === 0 ? " active" : "");
+      d.onclick = () => go(i);
+      dotsEl.appendChild(d);
+    });
+
+    function go(n) {
+      idx = Math.max(0, Math.min(slides.length - 1, n));
+      slides.forEach((s, i) => s.classList.toggle("active", i === idx));
+      [...dotsEl.children].forEach((d, i) => d.classList.toggle("active", i === idx));
+      counterEl.textContent = `${idx + 1} / ${slides.length}`;
+      fillEl.style.width = `${((idx + 1) / slides.length) * 100}%`;
+    }
+    window.next = () => go(idx + 1);
+    window.prev = () => go(idx - 1);
+    window.toggleTheme = () => {
+      const dark = document.documentElement.classList.toggle("dark");
+      document.getElementById("theme-btn").textContent = dark ? "Light" : "Dark";
+    };
+
+    const morningLines = [
+      "The tuna label stops the transfer. Only a matching label can start the simulation.",
+      "Clamp saves the joke for later and asks about the unfinished check.",
+      "Clamp shows the previous confirmation time. It cannot verify medication use."
+];
+    window.selectMorning = (i, el) => {
+      el.parentElement.querySelectorAll(".card").forEach(c => c.classList.remove("selected"));
+      el.classList.add("selected");
+      document.getElementById("morning-detail").textContent = morningLines[i];
+    };
+
+    const demoLines = [
+      "Kaya requested. Tuna stays put. A matching label lets the simulated tray sequence begin.",
+      "A is still pending. Hold the focus cue and ask about A on return.",
+      "A already has a confirmation in this round. Show the saved time and stop the repeat."
+];
+    window.simDemo = (i, el) => {
+      el.parentElement.querySelectorAll(".card").forEach(c => c.classList.remove("selected"));
+      el.classList.add("selected");
+      document.getElementById("demo-output").textContent = demoLines[i];
+    };
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight" || (e.key === " " && e.target === document.body)) next();
+      if (e.key === "ArrowLeft") prev();
+    });
+    go(0);
+  </script>
+</body>
+</html>

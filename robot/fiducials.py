@@ -187,25 +187,46 @@ def lift(p0, cam, height_mm):
 # ---------------------------------------------------------------- detection
 
 _DETECTORS = {}
+STRICT_ONLY = {"APRILTAG_16h5"}  # weakest code: lenient error correction would accept clutter
 
 
-def detect_markers(gray, dicts=ARUCO_DICTS):
-    """{(dict_name, id): 4x2 corners} over several ArUco/AprilTag dictionaries (a quad decoded by two dicts
-    is kept once, for the earlier dict)."""
+def _detector(dn, lenient):
+    key = (dn, lenient)
+    if key not in _DETECTORS:
+        params = cv2.aruco.DetectorParameters()
+        params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+        if lenient:  # hand-drawn tags (live 15:05: middle table marker only decodes like this)
+            params.errorCorrectionRate = 1.0
+            params.adaptiveThreshWinSizeMax = 53
+        _DETECTORS[key] = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, "DICT_" + dn)), params)
+    return _DETECTORS[key]
+
+
+def detect_markers(gray, dicts=ARUCO_DICTS, retries=True, passes=None):
+    """{(dict_name, id): 4x2 corners} over several ArUco/AprilTag dictionaries. Passes, earliest wins per position:
+    strict -> lenient (errorCorrectionRate 1.0, adaptiveThreshWinSizeMax 53; not for 16h5) -> CLAHE -> 2x upscale.
+    Only DECODED markers count; rejected candidates (e.g. the logo on a USB stick) are never used.
+    passes: optional dict filled with {(dict, id): pass name}."""
+    imgs = [("raw", gray, 1.0)]
+    if retries:
+        imgs += [("clahe", cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray), 1.0),
+                 ("up2x", cv2.resize(gray, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC), 2.0)]
     out = {}
-    for dn in dicts:
-        if dn not in _DETECTORS:
-            params = cv2.aruco.DetectorParameters()
-            params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
-            _DETECTORS[dn] = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, "DICT_" + dn)), params)
-        corners, ids, _ = _DETECTORS[dn].detectMarkers(gray)
-        if ids is None:
-            continue
-        for c, i in zip(corners, ids.flatten()):
-            q = c.reshape(4, 2).astype(np.float64)
-            if any(np.linalg.norm(quad_center(q) - quad_center(o)) < 5 for o in out.values()):
-                continue
-            out[(dn, int(i))] = q
+    for label, im, sc in imgs:
+        for lenient in ((False, True) if retries else (False,)):
+            for dn in dicts:
+                if lenient and dn in STRICT_ONLY:
+                    continue
+                corners, ids, _ = _detector(dn, lenient).detectMarkers(im)
+                if ids is None:
+                    continue
+                for c, i in zip(corners, ids.flatten()):
+                    q = c.reshape(4, 2).astype(np.float64) / sc
+                    if (dn, int(i)) in out or any(np.linalg.norm(quad_center(q) - quad_center(o)) < 5 for o in out.values()):
+                        continue
+                    out[(dn, int(i))] = q
+                    if passes is not None:
+                        passes[(dn, int(i))] = label + ("+lenient" if lenient else "")
     return out
 
 
@@ -496,8 +517,10 @@ def locate(jpeg_bytes, spots, props=None, *, mode="auto", corner_color="yellow",
         res["warnings"].append(f"need taught spots C1..C4, have {['C%d' % k for k in cxy]}")
         return res
 
-    allm = detect_markers(gray, dicts) if mode in ("auto", "aruco") else {}
-    res["markers"] = [{"dict": d, "id": i, "px": [round(float(v), 1) for v in quad_center(q)]} for (d, i), q in allm.items()]
+    passes = {}
+    allm = detect_markers(gray, dicts, passes=passes) if mode in ("auto", "aruco") else {}
+    res["markers"] = [{"dict": d, "id": i, "px": [round(float(v), 1) for v in quad_center(q)], "pass": passes.get((d, i))}
+                      for (d, i), q in allm.items()]
     markers = {}
     for dn in dicts:  # corners: marker id k <-> spot Ck, first dictionary that shows at least 3 of them
         m = {i: q for (d, i), q in allm.items() if d == dn}

@@ -1,3 +1,5 @@
+> Use [the combined Gatekeep submission](GATEKEEP.md) for the final cut. Below are earlier concepts with unverified hardware claims.
+
 # Submission drafts (Clamp) — due 17:00 SGT 2026-12-20
 
 Facts only from docs/HOW-IT-WORKS.md, RESEARCH.md, LATENCY.md, team/README.md. `[UNVERIFIED]` = confirm before posting.

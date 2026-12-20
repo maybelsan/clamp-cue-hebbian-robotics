@@ -1,3 +1,5 @@
+> For the combined submission, use [Gatekeep desk mode](../README.md#open-gatekeep). The hardware configuration below is a separate operator workflow.
+
 # Clamp — how it works (current, 2026-12-20 14:45 SGT)
 
 Clamp is a desk-companion robot: an SO-101 arm that watches you work, roasts you in Singlish when you

@@ -40,7 +40,85 @@ interface Hop {
   at: number;
 }
 
+const deskUrl = 'http://127.0.0.1:8081/';
+
 export function App() {
+  const [mode, setMode] = useState<'desk' | 'setup' | 'console'>('desk');
+  const [configured, setConfigured] = useState<boolean>();
+  useEffect(() => {
+    document.title = 'Gatekeep · Clamp';
+    fetch('/api/config', { cache: 'no-store' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error();
+        const config: ConsoleConfig = await response.json();
+        setConfigured(config.configured);
+      })
+      .catch(() => setConfigured(false));
+  }, []);
+  return (
+    <div className="gatekeep">
+      <nav aria-label="Gatekeep workspace">
+        <strong>Gatekeep</strong>
+        <div>
+          <button
+            aria-pressed={mode === 'desk'}
+            onClick={() => {
+              // Reload to release live media and the session before resuming rehearsal.
+              if (mode === 'console') window.location.reload();
+              else setMode('desk');
+            }}
+          >
+            Desk rehearsal
+          </button>
+          <button aria-pressed={mode !== 'desk'} onClick={() => mode === 'desk' && setMode('setup')}>
+            Live console
+          </button>
+        </div>
+        {mode === 'desk' ? (
+          <a href={deskUrl} target="_blank" rel="noreferrer">
+            Open desk separately ↗
+          </a>
+        ) : (
+          <span>{mode === 'console' ? 'Returning to rehearsal closes the session' : 'Clamp · SO-101'}</span>
+        )}
+      </nav>
+      {mode === 'desk' && (
+        <iframe
+          title="Simulated desk, memory and snack delivery"
+          src={deskUrl}
+          referrerPolicy="no-referrer"
+          allow="camera http://127.0.0.1:8081; microphone http://127.0.0.1:8081"
+        />
+      )}
+      {mode === 'setup' && (
+        <main className="gatekeep-setup">
+          <h1>Meet Clamp</h1>
+          <p>
+            Use the webcam for focus cues and the microphone to talk. Screen sharing is optional. Live
+            conversations send audio and video to OpenAI and can trigger a connected arm.
+          </p>
+          <p>
+            Keep the arm workspace clear. Returning to rehearsal closes the conversation but does not stop a
+            robot job.
+          </p>
+          <p role="status">
+            {configured === undefined
+              ? 'Checking voice setup…'
+              : configured
+                ? 'Choose Wake Clamp to start a conversation after setup.'
+                : 'Voice is unavailable. Configure OPENAI_API_KEY in app/.env and restart for conversation. Desk rehearsal works offline.'}
+          </p>
+          <button className="primary-button" onClick={() => setMode('console')}>
+            Enable camera &amp; mic
+          </button>
+        </main>
+      )}
+      {mode === 'console' && <LiveConsole />}
+    </div>
+  );
+}
+
+function LiveConsole() {
   const [config, setConfig] = useState<ConsoleConfig>();
   const [phase, setPhase] = useState<Phase>('idle');
   const [view, dispatch] = useReducer(
