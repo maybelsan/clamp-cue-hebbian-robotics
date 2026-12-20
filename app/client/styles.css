@@ -1066,7 +1066,7 @@ dialog::backdrop {
   letter-spacing: -1px;
   color: #dcfc7a;
 }
-.gatekeep > nav div {
+.gatekeep > nav div:not(.cue-brand) {
   display: flex;
   padding: 4px;
   border-radius: 24px;
@@ -1112,4 +1112,24 @@ dialog::backdrop {
   background: #edf3ed;
   border-radius: 12px;
   padding: 14px;
+}
+
+.gatekeep > nav .cue-brand {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.gatekeep > nav .cue-brand a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid #86a599;
+  border-radius: 20px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.gatekeep > nav .cue-brand a:hover {
+  background: #254341;
 }

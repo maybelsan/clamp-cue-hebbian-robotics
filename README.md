@@ -26,7 +26,9 @@ In Clamp Cue’s simulation, **only your confirmation counts**. Ask twice and wa
 
 The interesting decision is **when to interrupt**. The same distraction can wait while you finish a check, then earn a playful focus cue once you’re done.
 
-The public game uses a virtual arm. The operator console and rehearsal below run locally.
+**For visitors** — Open [clamp.johntan.blog](https://clamp.johntan.blog/) and choose **Quick play** to try the virtual arm without a camera.
+
+**For operators** — The console and desk rehearsal run on your Mac. **Public demo ↗** opens the game in a separate tab. A 127.0.0.1 link only reaches the device that opens it.
 
 ## Open Clamp Cue
 

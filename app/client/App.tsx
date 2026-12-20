@@ -58,7 +58,17 @@ export function App() {
   return (
     <div className="gatekeep">
       <nav aria-label="Clamp Cue workspace">
-        <strong>Clamp Cue</strong>
+        <div className="cue-brand">
+          <strong>Clamp Cue</strong>
+          <a
+            href="https://clamp.johntan.blog/"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Public demo at clamp.johntan.blog (opens in a new tab)"
+          >
+            Public demo ↗
+          </a>
+        </div>
         <div>
           <button
             aria-pressed={mode === 'desk'}
