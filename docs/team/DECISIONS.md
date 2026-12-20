@@ -7,3 +7,7 @@ Format: `HH:MM SGT · who · decision · why`
 - 11:05 · felix · Instant reaction never waits on an LLM: local director → pre-rendered bark + warm-connection gesture; gpt-live roast follows · reaction target < 200 ms, worst case < 500 ms
 - 11:05 · felix · Perception runs on the laptop (webcam + screen + front app); the arm only receives gesture commands · arm is remote on RUA Cloud
 - 11:09 · felix · Team coordination via `docs/team/` (one update file per person) · teammates use different agents that can't message each other
+- 11:15 · felix (agent RESEARCH) · Measured from venue Mac: OpenAI origin ~260 ms RTT (US; SG/JP hosts no gain); api.hebbianrobotics.com warm 27–104 ms (likely Asia). → No cloud hop on the trigger path; keep-alive everywhere (saves 30–60 ms/call)
+- 11:15 · felix · OpenAI Decisions API (POST /v1/decisions, gpt-6-luna, GA Oct) is NOT on the reaction path: US/EU-only processing, est. 350–450 ms from SG (unverified). Possible later: Live `session.triggers` → decision.event for gestures driven by what the user says (docs: /api/docs/guides/decisions-voice)
+- 11:15 · felix · Robot: one RUA interactive job held open at boot (job.update per gesture), no CLI spawn per command
+- 11:15 · felix · Live: speak-now = `session.instructions.append` "Immediately say…"; speech_eagerness high; no wake_policy/idle timeout; Instant Connect at page load. Live 1.2 first audio ~0.7–1.3 s (third-party benchmarks), so barks cover that gap
