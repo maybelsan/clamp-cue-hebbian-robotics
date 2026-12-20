@@ -9,6 +9,7 @@ from deja_undo.models import (
     AuditVerdict,
     EpisodicEvent,
     ProposedAction,
+    RobotMode,
     Zone,
 )
 from deja_undo.robot_bridge import RobotBridge
@@ -100,3 +101,29 @@ def test_robot_bridge_builds_constrained_prompts() -> None:
     )
     assert "LOCKED / FAR" in prompt
     assert "Do not enter FORBIDDEN" in prompt
+
+
+def test_tutor_mode_allows_coaching_while_enforcing_forbidden_zone() -> None:
+    store = MemoryStore(url="", key="")
+    auditor = SafetyAuditor()
+
+    coach = ProposedAction(
+        action=ActionType.DELIVER_ITEM,
+        target_item="SWAG",
+        target_zone=Zone.ACTIVE,
+        roast_line="Here is the swag item—let's inspect how it's built.",
+    )
+    _, rec_ok = auditor.evaluate(
+        coach, store.get_events(), store.get_rules(), mode=RobotMode.TUTOR
+    )
+    assert rec_ok.verdict == AuditVerdict.ALLOW
+
+    unsafe = ProposedAction(
+        action=ActionType.DELIVER_ITEM,
+        target_item="SWAG",
+        target_zone=Zone.FORBIDDEN,
+    )
+    _, rec_block = auditor.evaluate(
+        unsafe, store.get_events(), store.get_rules(), mode=RobotMode.TUTOR
+    )
+    assert rec_block.verdict == AuditVerdict.BLOCK

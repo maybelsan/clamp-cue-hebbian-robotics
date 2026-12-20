@@ -19,8 +19,15 @@
   </style>
 </head>
 <body>
-  <h1>Gatekeep — Episodic Memory & Safety Audit</h1>
-  <div class="sub">Deterministic Supabase Guardrail + Local OpenCV Token-Saver + Hebbian RUA</div>
+  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px;">
+    <div>
+      <h1>Gatekeep — Episodic Memory & Safety Audit</h1>
+      <div class="sub" style="margin-bottom:0;">Deterministic Supabase Guardrail + Local OpenCV Token-Saver + Hebbian RUA (<code>host11-robot12</code>)</div>
+    </div>
+    <button id="mode-btn" onclick="toggleMode()" style="background:#dc2626; color:white; border:none; padding:10px 18px; border-radius:8px; font-weight:700; cursor:pointer;">
+      MODE: GUARDIAN (Doomscroll-Slap)
+    </button>
+  </div>
   <div class="grid">
     <div class="card">
       <h2>Episodic Memory</h2>
@@ -67,6 +74,16 @@
         `<div class="item verdict-${a.verdict}"><span class="badge ${a.verdict}">${a.verdict}</span><b>${a.target_item}</b>: ${a.reason}<br><small>Tokens saved by local gate: ${a.tokens_saved_by_gate}</small></div>`
       ).join("");
     }
+
+    let currentMode = "GUARDIAN";
+    window.toggleMode = function() {
+      currentMode = currentMode === "GUARDIAN" ? "TUTOR" : "GUARDIAN";
+      const btn = document.getElementById("mode-btn");
+      btn.textContent = currentMode === "GUARDIAN"
+        ? "MODE: GUARDIAN (Doomscroll-Slap)"
+        : "MODE: TUTOR (Helpful Coach)";
+      btn.style.background = currentMode === "GUARDIAN" ? "#dc2626" : "#2563eb";
+    };
 
     render(demoData);
   </script>

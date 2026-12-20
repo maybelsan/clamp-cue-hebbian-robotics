@@ -14,6 +14,11 @@ class Zone(str, Enum):
     FORBIDDEN = "FORBIDDEN"
 
 
+class RobotMode(str, Enum):
+    GUARDIAN = "GUARDIAN"  # Doomscroll-slap + habit & mistake prevention
+    TUTOR = "TUTOR"        # Helpful teaching & coaching mode
+
+
 class AuditVerdict(str, Enum):
     ALLOW = "ALLOW"
     BLOCK = "BLOCK"

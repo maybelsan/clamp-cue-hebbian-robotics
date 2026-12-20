@@ -13,7 +13,7 @@ from openai import OpenAI
 
 from deja_undo.auditor import SafetyAuditor
 from deja_undo.memory import MemoryStore
-from deja_undo.models import ActionType, EpisodicEvent, ProposedAction, Zone
+from deja_undo.models import ActionType, EpisodicEvent, ProposedAction, RobotMode, Zone
 from deja_undo.robot_bridge import RobotBridge
 from deja_undo.vision_gate import LocalVisionGate
 from deja_undo.voice import speak_roast
@@ -75,12 +75,14 @@ async def run_loop(camera_index: int = 0) -> None:
     auditor = SafetyAuditor()
     gate = LocalVisionGate()
     robot = RobotBridge()
+    mode = RobotMode(os.getenv("GATEKEEP_MODE", "GUARDIAN").upper())
     api_key = os.getenv("OPENAI_API_KEY")
     client = OpenAI(api_key=api_key) if api_key and not api_key.startswith("sk-...") else None
 
-    cap = cv2.VideoCapture(camera_index)
-    if not cap.isOpened():
-        print("No webcam detected; running single simulated dry-run cycle.")
+    use_rua_cam = bool(robot.camera_name)
+    cap = None if use_rua_cam else cv2.VideoCapture(camera_index)
+    if not use_rua_cam and (cap is None or not cap.isOpened()):
+        print("No RUA camera or local webcam detected; running single simulated dry-run cycle.")
         proposal = ProposedAction(
             action=ActionType.DELIVER_ITEM,
             target_item="A",
@@ -91,23 +93,31 @@ async def run_loop(camera_index: int = 0) -> None:
         memory.log_event(
             EpisodicEvent(item_name="A", action="taken", summary="User took MORNING DOSE (A)")
         )
-        audited, record = auditor.evaluate(proposal, memory.get_events(), memory.get_rules())
+        audited, record = auditor.evaluate(
+            proposal, memory.get_events(), memory.get_rules(), mode=mode
+        )
         memory.log_audit(record)
         speak_roast(audited.roast_line)
         await robot.execute(audited)
         return
 
-    print("Gatekeep running. Press Ctrl+C to stop.")
+    print(f"Gatekeep running in {mode.value} mode on {robot.robot_id}. Press Ctrl+C to stop.")
     try:
         while True:
-            ok, frame = cap.read()
-            if not ok:
-                await asyncio.sleep(0.1)
+            if use_rua_cam:
+                frame = robot.capture_rua_frame()
+                ok = frame is not None
+            else:
+                assert cap is not None
+                ok, frame = cap.read()
+
+            if not ok or frame is None:
+                await asyncio.sleep(0.2)
                 continue
 
             gate_res = gate.evaluate_frame(frame)
             if not gate_res.triggered or client is None:
-                await asyncio.sleep(0.1)
+                await asyncio.sleep(0.15)
                 continue
 
             t0 = time.perf_counter()
@@ -123,6 +133,7 @@ async def run_loop(camera_index: int = 0) -> None:
                 proposal,
                 history,
                 rules,
+                mode=mode,
                 latency_ms=latency_ms,
                 tokens_saved_by_gate=gate.total_tokens_saved,
             )
@@ -130,7 +141,8 @@ async def run_loop(camera_index: int = 0) -> None:
             speak_roast(audited.roast_line)
             await robot.execute(audited)
     finally:
-        cap.release()
+        if cap is not None:
+            cap.release()
 
 
 def main() -> None:
