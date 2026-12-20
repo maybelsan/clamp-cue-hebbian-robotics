@@ -1,0 +1,481 @@
+// Desk Buddy director: vision (browser) + OS signals -> state machine -> reactions.
+// On a transition the hot path fires robot gesture, bark push and Live nudges with no awaits.
+import * as robot from './robotClient.ts';
+import type { Signal } from './signals.ts';
+
+export type BuddyState = 'working' | 'distracted_app' | 'phone' | 'away' | 'sleepy' | 'back_to_work';
+export interface Situation {
+  state: string;
+  app?: string;
+  title?: string;
+  idleSec?: number;
+  secondsInState: number;
+  streak?: number;
+}
+export interface Bark {
+  id: string;
+  state: string;
+  text: string;
+  file: string;
+}
+export interface BarkManifest {
+  format: 'mp3' | 'wav' | 'pcm';
+  barks: Bark[];
+}
+export interface LiveHook {
+  // Sends a sideband event; returns its event_id (for ack correlation) or '' on failure.
+  append(type: 'session.thinking.append' | 'session.instructions.append', content: string): string;
+}
+type Out = Record<string, unknown> & { type: string };
+
+const epoch = () => performance.timeOrigin + performance.now();
+const env = process.env;
+const DEMO = env.DEMO !== '0'; // demo day: short thresholds unless DEMO=0
+const num = (key: string, demo: number, normal: number) => {
+  const v = Number(env[key]);
+  return Number.isFinite(v) && env[key] !== undefined && env[key] !== '' ? v : DEMO ? demo : normal;
+};
+export const tuning = {
+  demo: DEMO,
+  enterMs: {
+    distracted_app: num('BUDDY_DISTRACTED_MS', 2000, 8000),
+    phone: num('BUDDY_PHONE_MS', 1500, 5000),
+    away: num('BUDDY_AWAY_MS', 2500, 10000),
+    sleepy_yawn: num('BUDDY_YAWN_MS', 250, 600),
+    sleepy_idle: num('BUDDY_SLEEPY_IDLE_S', 40, 180) * 1000,
+  },
+  exitMs: num('BUDDY_EXIT_MS', 700, 2000), // all-clear hysteresis before back_to_work
+  settleMs: num('BUDDY_SETTLE_MS', 2500, 4000), // back_to_work -> working
+  cooldownMs: num('BUDDY_COOLDOWN_MS', 6000, 45000), // per state, between reactions
+  globalCooldownMs: num('BUDDY_GLOBAL_COOLDOWN_MS', 2000, 8000), // any reaction
+  renagMs: num('BUDDY_RENAG_MS', 10000, 60000), // repeat roast while still in a bad state
+  visionStaleMs: num('BUDDY_VISION_STALE_MS', 4000, 4000),
+  look: env.BUDDY_LOOK !== '0',
+};
+
+const GESTURES: Record<BuddyState, string[]> = {
+  distracted_app: ['point_at_user', 'menacing_lean', 'table_slap'],
+  phone: ['shake_no', 'menacing_lean', 'table_slap'],
+  away: ['look_around'],
+  sleepy: ['table_slap', 'sigh_droop'],
+  back_to_work: ['celebrate', 'nod_yes'],
+  working: ['idle_breathe'],
+};
+
+const DISTRACTING_APPS =
+  /^(messages|whatsapp|telegram|discord|steam|tv|netflix|instagram|tiktok|facebook|reddit|twitter|x|music|spotify|photos|chess|minecraft|roblox)$/i;
+const DISTRACTING_BUNDLES =
+  /^(com\.apple\.MobileSMS|net\.whatsapp\.WhatsApp|ru\.keepcoder\.Telegram|com\.hnc\.Discord|com\.valvesoftware\.steam|com\.apple\.TV|com\.spotify\.client)$/i;
+const DISTRACTING_TITLES = new RegExp(
+  [
+    '\\byoutube\\b',
+    '\\breddit\\b',
+    '\\binstagram\\b',
+    '\\btiktok\\b',
+    '\\bnetflix\\b',
+    '\\btwitch\\b',
+    '\\bfacebook\\b',
+    '\\b9gag\\b',
+    'disney\\+',
+    '\\bprime video\\b',
+    '\\bhulu\\b',
+    '\\bpinterest\\b',
+    '\\btwitter\\b',
+    ' / x$',
+    ' on x: ',
+    '^x$',
+    '\\bshopee\\b',
+    '\\blazada\\b',
+    '\\bwhatsapp\\b',
+    ...(env.BUDDY_DISTRACT_EXTRA ? [env.BUDDY_DISTRACT_EXTRA] : []),
+  ].join('|'),
+  'i',
+);
+export function classifyDistraction(app: string, bundle: string, title: string): string | undefined {
+  if (DISTRACTING_BUNDLES.test(bundle) || DISTRACTING_APPS.test(app)) return app;
+  const m = title && DISTRACTING_TITLES.exec(title);
+  if (m) return m[0].replace(/[^a-z0-9+ ]/gi, '').trim() || title.slice(0, 40);
+  return undefined;
+}
+
+// ---- persona / barks: loaded dynamically so a broken sibling module cannot take the server down
+interface PersonaApi {
+  contextNote(s: Situation): string;
+  roastNudge(s: Situation): string;
+  frontend?: string;
+  backend?: string;
+}
+interface BarksApi {
+  prepareBarks(): Promise<BarkManifest>;
+  getManifest(): BarkManifest | undefined;
+  pickBark(state: string): Bark | undefined;
+  barkFilePath(id: string): string | undefined;
+}
+const fallbackPersona: PersonaApi = {
+  contextNote: (s) =>
+    `Desk buddy observation: user is ${s.state}${s.app ? ` in ${s.app}` : ''}${s.title ? ` ("${s.title}")` : ''} for ${s.secondsInState.toFixed(0)}s.`,
+  roastNudge: (s) =>
+    `Right now, say one short funny roast (max 15 words) about the user being ${s.state.replace('_', ' ')}${s.app ? ` in ${s.app}` : ''}.`,
+};
+export let persona: PersonaApi = fallbackPersona;
+export let barks: BarksApi | undefined;
+let barksReady: Promise<BarkManifest | undefined> | undefined;
+const BUDDY_FALLBACK_FRONTEND = `You are Desk Buddy, a sarcastic but affectionate robot arm on the user's desk.
+You can see the user through the camera. Keep every reply to one or two short, funny sentences.
+Roast the user for slacking off; cheer when they get back to work. Talk back when they talk to you.`;
+
+async function importRetry<T>(name: string, attempts = 40): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      const url = new URL(name, import.meta.url);
+      if (i) url.search = `?retry=${i}`;
+      return (await import(url.href)) as T;
+    } catch (error) {
+      if (i >= attempts) throw error;
+      if (i === 0) console.warn(`[director] ${name} not loadable yet; retrying every 3 s`);
+      await new Promise((r) => setTimeout(r, 3000).unref());
+    }
+  }
+}
+export function loadSiblings() {
+  void importRetry<Record<string, unknown>>('./persona.ts')
+    .then((m) => {
+      persona = {
+        contextNote:
+          typeof m.contextNote === 'function'
+            ? (m.contextNote as PersonaApi['contextNote'])
+            : fallbackPersona.contextNote,
+        roastNudge:
+          typeof m.roastNudge === 'function'
+            ? (m.roastNudge as PersonaApi['roastNudge'])
+            : fallbackPersona.roastNudge,
+        frontend:
+          typeof m.BUDDY_FRONTEND_INSTRUCTIONS === 'string' ? m.BUDDY_FRONTEND_INSTRUCTIONS : undefined,
+        backend: typeof m.BUDDY_BACKEND_INSTRUCTIONS === 'string' ? m.BUDDY_BACKEND_INSTRUCTIONS : undefined,
+      };
+      console.log('[director] persona loaded');
+    })
+    .catch(() => console.warn('[director] persona.ts unavailable; using fallback persona'));
+  barksReady = importRetry<BarksApi>('./barks.ts')
+    .then(async (m) => {
+      barks = m;
+      const t = epoch();
+      const manifest = await m.prepareBarks();
+      console.log(`[director] barks ready: ${manifest.barks.length} clips in ${(epoch() - t).toFixed(0)} ms`);
+      return manifest;
+    })
+    .catch((error: unknown) => {
+      console.warn(`[director] barks unavailable: ${error instanceof Error ? error.message : 'error'}`);
+      return undefined;
+    });
+}
+export function frontendInstructions() {
+  return persona.frontend || BUDDY_FALLBACK_FRONTEND;
+}
+export function backendInstructions() {
+  return (
+    persona.backend || 'Answer briefly and with humor. Return one or two sentences the voice model can say.'
+  );
+}
+export async function waitForBarks(timeoutMs = 25000) {
+  if (barks?.getManifest()) return barks.getManifest();
+  return Promise.race([
+    barksReady ?? Promise.resolve(undefined),
+    new Promise<undefined>((r) => setTimeout(() => r(undefined), timeoutMs).unref()),
+  ]);
+}
+
+// ---- latency stats
+const hopSamples = new Map<string, number[]>();
+export function latencyStats() {
+  const out: Record<string, { n: number; p50: number; p95: number; max: number; last: number }> = {};
+  for (const [hop, xs] of hopSamples) {
+    const s = [...xs].sort((a, b) => a - b);
+    const q = (p: number) => s[Math.min(s.length - 1, Math.floor(p * s.length))];
+    out[hop] = { n: s.length, p50: q(0.5), p95: q(0.95), max: s[s.length - 1], last: xs[xs.length - 1] };
+  }
+  return out;
+}
+
+// ---- director
+type Cond = 'away' | 'phone' | 'sleepy_yawn' | 'distracted_app' | 'sleepy_idle';
+const PRIORITY: Cond[] = ['away', 'phone', 'sleepy_yawn', 'distracted_app', 'sleepy_idle'];
+const STATE_OF: Record<Cond, BuddyState> = {
+  away: 'away',
+  phone: 'phone',
+  sleepy_yawn: 'sleepy',
+  distracted_app: 'distracted_app',
+  sleepy_idle: 'sleepy',
+};
+const BAD = new Set<BuddyState>(['distracted_app', 'phone', 'away', 'sleepy']);
+
+export class Director {
+  state: BuddyState = 'working';
+  private enteredAt = Date.now();
+  private detail = '';
+  private broadcast: (msg: Out) => void = () => undefined;
+  private live?: LiveHook;
+  private since = new Map<Cond, number>();
+  private clearSince?: number;
+  private timer?: ReturnType<typeof setTimeout>;
+  private lastReact = new Map<BuddyState, number>();
+  private lastAnyReact = 0;
+  private streak = new Map<BuddyState, number>();
+  private pendingAcks = new Map<string, { t0: number; hop: string }>();
+  private speechSince?: number;
+  private audioSince?: number;
+  private lastLook = 0;
+  private holdUntil = 0;
+  // inputs
+  private vision = {
+    t: 0,
+    face: false,
+    headDown: false,
+    yawn: false,
+    lookingAway: false,
+    faceX: 0,
+    faceY: 0,
+  };
+  private front = { app: '', bundle: '' };
+  private title = { app: '', title: '' };
+  private idleSec = 0;
+
+  setBroadcast(fn: (msg: Out) => void) {
+    this.broadcast = fn;
+  }
+  snapshot(): Out {
+    return { type: 'director', state: this.state, detail: this.detail, t: Date.now() };
+  }
+  latency(hop: string, ms: number) {
+    const xs = hopSamples.get(hop) || [];
+    xs.push(ms);
+    if (xs.length > 200) xs.shift();
+    hopSamples.set(hop, xs);
+    this.broadcast({ type: 'latency', hop, ms: Math.round(ms * 10) / 10 });
+  }
+
+  // -- inputs
+  onVision(v: Record<string, unknown>, receivedAt: number) {
+    const b = (k: string) => v[k] === true;
+    const n = (k: string) =>
+      typeof v[k] === 'number' && Number.isFinite(v[k]) ? Math.max(-1, Math.min(1, v[k] as number)) : 0;
+    const t = typeof v.t === 'number' ? v.t : receivedAt;
+    if (t > 0 && Math.abs(receivedAt - t) < 60000) this.latency('vision_in', Math.max(0, receivedAt - t));
+    this.vision = {
+      t: receivedAt,
+      face: b('face'),
+      headDown: b('headDown'),
+      yawn: b('yawn'),
+      lookingAway: b('lookingAway'),
+      faceX: n('faceX'),
+      faceY: n('faceY'),
+    };
+    if (tuning.look && this.vision.face && this.state === 'working' && receivedAt - this.lastLook >= 200) {
+      this.lastLook = receivedAt;
+      robot.look(this.vision.faceX, this.vision.faceY);
+    }
+    this.evaluate(receivedAt);
+  }
+  onSignal(s: Signal, receivedAt: number) {
+    if (s.t > 0 && Math.abs(receivedAt - s.t) < 60000)
+      this.latency(`signal_${s.type}`, Math.max(0, receivedAt - s.t));
+    if (s.type === 'front') {
+      this.front = { app: s.app, bundle: s.bundle };
+      if (this.title.app !== s.app) this.title = { app: s.app, title: '' };
+    } else if (s.type === 'title') this.title = { app: s.app, title: s.title };
+    else this.idleSec = s.sec;
+    this.evaluate(receivedAt);
+  }
+  // Manual trigger (debug/demo): hold the forced state briefly before the rules take over again.
+  force(state: BuddyState) {
+    const now = epoch();
+    this.holdUntil = now + (Number(env.BUDDY_FORCE_HOLD_MS) || 3000);
+    this.transition(state, now, 'forced', 0);
+  }
+
+  // -- state machine
+  private conds(now: number) {
+    const fresh = this.vision.t > 0 && now - this.vision.t < tuning.visionStaleMs;
+    const title = this.title.app === this.front.app ? this.title.title : '';
+    const distraction = classifyDistraction(this.front.app, this.front.bundle, title);
+    const v = this.vision;
+    const on: Record<Cond, boolean> = {
+      away: fresh && !v.face,
+      phone: fresh && v.headDown,
+      sleepy_yawn: fresh && v.yawn,
+      distracted_app: Boolean(distraction),
+      sleepy_idle: this.idleSec * 1000 >= tuning.enterMs.sleepy_idle && fresh && v.face,
+    };
+    return { on, distraction };
+  }
+  private evaluate(now = epoch()) {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    const { on, distraction } = this.conds(now);
+    for (const c of PRIORITY) {
+      if (on[c]) {
+        if (!this.since.has(c)) this.since.set(c, now);
+      } else this.since.delete(c);
+    }
+    if (now < this.holdUntil) {
+      this.clearSince = undefined;
+      this.timer = setTimeout(() => this.evaluate(), this.holdUntil - now);
+      return;
+    }
+    const anyOn = PRIORITY.some((c) => on[c]);
+    if (anyOn) this.clearSince = undefined;
+    else this.clearSince ??= now;
+
+    let next = Infinity;
+    let target: Cond | undefined;
+    for (const c of PRIORITY) {
+      const since = this.since.get(c);
+      if (since === undefined) continue;
+      const due = since + (c === 'sleepy_idle' ? 0 : tuning.enterMs[c]);
+      if (due <= now) {
+        target = c;
+        break;
+      }
+      next = Math.min(next, due);
+    }
+    const detailFor = (c: Cond) =>
+      c === 'distracted_app'
+        ? `${distraction}${this.title.title ? ` — ${this.title.title.slice(0, 80)}` : ''}`
+        : c;
+
+    if (target) {
+      const state = STATE_OF[target];
+      const due = this.since.get(target)! + (target === 'sleepy_idle' ? 0 : tuning.enterMs[target]);
+      if (state !== this.state) this.transition(state, now, detailFor(target), now - due);
+      else {
+        // still bad: re-nag on schedule
+        const renagAt = (this.lastReact.get(state) || this.enteredAt) + tuning.renagMs;
+        if (now >= renagAt) this.react(state, now, detailFor(target), true);
+        else next = Math.min(next, renagAt);
+      }
+    } else if (BAD.has(this.state) && this.clearSince !== undefined) {
+      const due = this.clearSince + tuning.exitMs;
+      if (now >= due) this.transition('back_to_work', now, 'cleared', now - due);
+      else next = Math.min(next, due);
+    } else if (this.state === 'back_to_work') {
+      const due = this.enteredAt + tuning.settleMs;
+      if (now >= due) this.transition('working', now, 'settled', 0);
+      else next = Math.min(next, due);
+    }
+    if (next < Infinity) this.timer = setTimeout(() => this.evaluate(), Math.max(0, next - epoch()));
+  }
+
+  private situation(state: BuddyState, now: number): Situation {
+    return {
+      state,
+      app: this.front.app || undefined,
+      title: (this.title.app === this.front.app && this.title.title) || undefined,
+      idleSec: Math.round(this.idleSec),
+      secondsInState: Math.round((now - this.enteredAt) / 100) / 10,
+      streak: this.streak.get(state) || 0,
+    };
+  }
+
+  private transition(state: BuddyState, now: number, detail: string, triggerLagMs: number) {
+    const prev = this.state;
+    this.state = state;
+    this.enteredAt = now;
+    this.detail = detail;
+    if (triggerLagMs > 0) this.latency('trigger_lag', triggerLagMs);
+    if (state === 'working') this.broadcast(this.snapshot());
+    else this.react(state, now, detail, false);
+    console.log(`[director] ${new Date().toISOString()} ${prev} -> ${state} (${detail})`);
+    this.evaluate(now);
+  }
+
+  private react(state: BuddyState, t0: number, detail: string, renag: boolean) {
+    const allowed =
+      t0 - (this.lastReact.get(state) || -Infinity) >= (renag ? tuning.renagMs : tuning.cooldownMs) &&
+      t0 - this.lastAnyReact >=
+        (state === 'back_to_work' ? Math.min(1200, tuning.globalCooldownMs) : tuning.globalCooldownMs);
+    if (!allowed) {
+      this.broadcast({ ...this.snapshot(), detail: `${detail} (cooldown)` });
+      return;
+    }
+    this.lastReact.set(state, t0);
+    this.lastAnyReact = t0;
+    const streak = this.streak.get(state) || 0; // prior reactions to this state this run
+    this.streak.set(state, streak + 1);
+    const list = GESTURES[state];
+    const gestureName = list[streak % list.length];
+    // (a) robot first: its network I/O starts before anything else.
+    void robot.gesture(gestureName, t0).then((r) => {
+      this.latency('robot_http', r.ms);
+      if (r.acceptedMs !== undefined) this.latency('robot_accept', r.acceptedMs);
+      if (!r.ok) console.warn(`[director] gesture ${gestureName} failed: ${r.error || 'rejected'}`);
+    });
+    // (b) bark to every browser.
+    const bark = barks?.pickBark(state);
+    if (bark) this.broadcast({ type: 'bark', id: bark.id, state, text: bark.text, t: Date.now() });
+    this.broadcast({ type: 'director', state, detail, gesture: gestureName, t: Date.now() });
+    // (c) Live roast via sideband.
+    if (this.live) {
+      const s = { ...this.situation(state, t0), streak };
+      try {
+        const noteId = this.live.append('session.thinking.append', clip(persona.contextNote(s)));
+        const nudgeId = this.live.append('session.instructions.append', clip(persona.roastNudge(s)));
+        if (noteId) this.pendingAcks.set(noteId, { t0, hop: 'live_thinking_ack' });
+        if (nudgeId) this.pendingAcks.set(nudgeId, { t0, hop: 'live_nudge_ack' });
+        this.speechSince = t0;
+        this.audioSince = t0;
+      } catch (error) {
+        console.warn(`[director] live nudge failed: ${error instanceof Error ? error.message : 'error'}`);
+      }
+    }
+    this.latency('decide', epoch() - t0);
+  }
+
+  // -- Live session wiring (session.ts)
+  attachLive(hook: LiveHook) {
+    this.live = hook;
+    const now = epoch();
+    try {
+      hook.append('session.thinking.append', clip(persona.contextNote(this.situation(this.state, now))));
+      if (env.BUDDY_GREET !== '0')
+        hook.append(
+          'session.instructions.append',
+          'Right now, greet the user with one short cheeky sentence: you are their desk buddy robot and you are watching them work.',
+        );
+    } catch {
+      /* session.ts owns failure handling */
+    }
+  }
+  detachLive(hook: LiveHook) {
+    if (this.live === hook) this.live = undefined;
+    this.pendingAcks.clear();
+  }
+  onLiveEvent(value: Record<string, unknown>) {
+    const type = value.type;
+    if (type === 'session.output_audio.delta') {
+      if (this.audioSince !== undefined) {
+        this.latency('live_audio', epoch() - this.audioSince);
+        this.audioSince = undefined;
+      }
+      return;
+    }
+    if (type === 'session.output_transcript.delta') {
+      if (this.speechSince !== undefined) {
+        this.latency('live_text', epoch() - this.speechSince);
+        this.speechSince = undefined;
+      }
+      return;
+    }
+    if (type === 'session.instructions.appended' || type === 'session.thinking.appended') {
+      const id = typeof value.client_event_id === 'string' ? value.client_event_id : '';
+      const pending = this.pendingAcks.get(id);
+      if (pending) {
+        this.pendingAcks.delete(id);
+        this.latency(pending.hop, epoch() - pending.t0);
+      }
+    }
+  }
+}
+// ~500 token limit per append; 1500 chars is a safe bound.
+const clip = (s: string) => (s.length > 1500 ? s.slice(0, 1500) : s);
+
+export const director = new Director();
