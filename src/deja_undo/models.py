@@ -29,6 +29,7 @@ class ActionType(str, Enum):
     NONE = "none"
     BLOCK_ITEM = "block_item"
     DELIVER_ITEM = "deliver_item"
+    HANDOFF_SNACK = "handoff_snack"  # Safe hands-free accessibility hover/handoff
     UNCOVER_AND_GRAB = "uncover_and_grab"
     EMOTE = "emote"
 

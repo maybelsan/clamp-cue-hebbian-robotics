@@ -175,3 +175,27 @@ def test_http_api_contract_for_healthcare_meds_and_computer_use() -> None:
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_handoff_snack_prompt_and_allergy_guardrail() -> None:
+    bridge = RobotBridge(dry_run=True)
+    prompt = bridge.build_rua_prompt(
+        ProposedAction(
+            action=ActionType.HANDOFF_SNACK,
+            target_item="SNACK_CUP",
+            target_zone=Zone.ACTIVE,
+        )
+    )
+    assert "HANDOFF hover pose" in prompt
+    assert "Never move toward the user's face" in prompt
+
+    store = MemoryStore(url="", key="")
+    auditor = SafetyAuditor()
+    unsafe_handoff = ProposedAction(
+        action=ActionType.HANDOFF_SNACK,
+        target_item="ALLERGY_X",
+        target_zone=Zone.ACTIVE,
+    )
+    executed, record = auditor.evaluate(unsafe_handoff, store.get_events(), store.get_rules())
+    assert record.verdict == AuditVerdict.BLOCK
+    assert executed.action == ActionType.BLOCK_ITEM

@@ -72,7 +72,11 @@ class SafetyAuditor:
                     and rule.max_count is not None
                     and rule.max_count > 0
                     and taken_count >= rule.max_count
-                    and proposal.action in {ActionType.DELIVER_ITEM, ActionType.UNCOVER_AND_GRAB}
+                    and proposal.action in {
+                    ActionType.DELIVER_ITEM,
+                    ActionType.HANDOFF_SNACK,
+                    ActionType.UNCOVER_AND_GRAB,
+                }
                 ):
                     override = ProposedAction(
                         action=ActionType.BLOCK_ITEM,
@@ -104,7 +108,11 @@ class SafetyAuditor:
                     rule.item_name
                     and rule.item_name.strip().upper() == item_key
                     and rule.max_count == 0
-                    and proposal.action in {ActionType.DELIVER_ITEM, ActionType.BLOCK_ITEM}
+                    and proposal.action in {
+                        ActionType.DELIVER_ITEM,
+                        ActionType.HANDOFF_SNACK,
+                        ActionType.BLOCK_ITEM,
+                    }
                 ):
                     override = ProposedAction(
                         action=ActionType.BLOCK_ITEM,
