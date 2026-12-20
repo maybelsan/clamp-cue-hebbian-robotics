@@ -59,7 +59,7 @@ re-merge) → submission GitHub link · 15:15 code freeze · 15:30 record 1-min 
 
 | From | To | Ask | Status |
 | --- | --- | --- | --- |
-| felix | mabel | OK to use `felix/integration` as the submission link? Merge at 15:00; tell us if your newest commits (f7233d6, skydive/ref-cache b7ab9a5) must be in | open |
+| felix | mabel | **Merge handoff ready: read `docs/team/MERGE-HANDOFF.md`** (felix/integration = everything, tests pass; ff `main` to it). Earlier ask: OK to use `felix/integration` as the submission link? Merge at 15:00; tell us if your newest commits (f7233d6, skydive/ref-cache b7ab9a5) must be in | open |
 | felix | mabel | Delete the [Clamp] test row b7cb5fe8 in cloud episodic_memory (our delete got 403) | open |
 | felix | michael | `michael-branch` (RUA skills + OpenAIRobotTools import) — merge at 15:00 too? | open |
 | felix | everyone | Keep hands off the arm during automated moves; who owns the `overview` camera (it moves)? | open |

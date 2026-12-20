@@ -1,4 +1,4 @@
-# Clamp — how it works (current, 2026-12-20 13:45 SGT)
+# Clamp — how it works (current, 2026-12-20 14:45 SGT)
 
 Clamp is a desk-companion robot: an SO-101 arm that watches you work, roasts you in Singlish when you
 slack off, and does what you ask by voice (water, medication props, general tasks). One personality,
@@ -80,8 +80,8 @@ env -u SUPABASE_URL -u SUPABASE_KEY -u OPENAI_API_KEY uv run --frozen gatekeep-s
 cd ~/Projects/hebbian-robotics-v1
 RUA_TARGET=cloud RUA_CLOUD_MOTION_SUPERVISED=yes RUA_CLOUD_AUTO_REENABLE=yes RUA_ARM=host11-robot2-arm1 \
 GESTURE_PAN_OFFSET_DEG=-48 GESTURE_SPEED_SCALE=0.6 GESTURE_DENY=table_slap \
-TASK_MAX_JOINT_SPEED=0.8 TASK_REASONING_EFFORT=none TASK_MAX_TURNS=16 \
-TASK_CAMERAS=host10_arm12_wrist,table_overhead ARMCAM=cloud \
+TASK_MAX_JOINT_SPEED=1.5 NUDGE_MAX_JOINT_SPEED=1.2 TASK_REASONING_EFFORT=none TASK_MAX_TURNS=16 \
+TASK_CAMERAS=overview ARMCAM=cloud ARMCAM_CAMERA=overview TASK_DIRECT_SPOTS=yes \
 uv run --project ~/Projects/rua --locked python robot/service.py                         # :8799
 #    Sim instead: ./sim/start-server.sh ; ./sim/start-mujoco.sh ;
 #    ROBOT_PORT=8797 ARMCAM=off uv run --project ~/Projects/rua --locked python robot/service.py
@@ -91,6 +91,7 @@ uv run --project ~/Projects/rua --locked python robot/service.py                
 cd app && npm run dev                                                                      # :3000
 
 # 4. Chrome → http://127.0.0.1:3000 (exact host) → allow cam+mic → "Wake Clamp" → share screen
+# 5. Optional click panel (also for OpenAI Skydive computer use): python3 robot/panel.py → http://127.0.0.1:8800
 ```
 
 Health checks: `curl :8799/health` (target, warm, armcam) · `rua state` (arm `holding`?) ·
