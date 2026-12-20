@@ -413,8 +413,11 @@ export class Director {
   get helping() {
     return this.taskRunning || epoch() < this.helpUntil;
   }
+  private taskGen = 0;
+  // Returns a generation id; helpEnd/isCurrentTask ignore tasks that were stopped meanwhile.
   helpBegin(instruction: string) {
     this.taskRunning = true;
+    const gen = ++this.taskGen;
     robot.cancelLook();
     const bark = barks?.pickBark('help');
     if (bark) this.broadcast({ type: 'bark', id: bark.id, state: 'help', text: bark.text, t: Date.now() });
@@ -425,12 +428,33 @@ export class Director {
       t: Date.now(),
     });
     logEvent('help', { phase: 'begin', instruction, bark: bark?.text });
+    return gen;
   }
-  helpEnd() {
+  isCurrentTask(gen: number) {
+    return gen === this.taskGen;
+  }
+  helpEnd(gen = this.taskGen) {
+    if (gen !== this.taskGen) return; // stopped: the gate was already cleared
     this.taskRunning = false;
     this.helpUntil = epoch() + (Number(env.BUDDY_HELP_HOLD_MS) || 60000);
     logEvent('help', { phase: 'end', holdMs: this.helpUntil - epoch() });
   }
+  // Stop motion now and clear the HELP gate (roasts may resume). Always allowed.
+  stopRobot(source: string) {
+    const wasRunning = this.taskRunning;
+    this.taskGen++;
+    this.taskRunning = false;
+    this.helpUntil = 0;
+    robot.cancelLook();
+    logEvent('help', { phase: 'stop', source, wasRunning });
+    this.broadcast({ type: 'director', state: this.state, detail: `stop (${source})`, t: Date.now() });
+    return robot.stop().then((r) => {
+      this.latency('robot_stop', r.ms);
+      logEvent('tool', { name: 'stop_robot', source, ...r });
+      return { ...r, was_running: wasRunning };
+    });
+  }
+
   // Speak-now line on the sideband (task results, reminders). No-op without a Live session.
   announce(instruction: string, note?: string) {
     if (!this.live) return;
@@ -608,6 +632,13 @@ export class Director {
     const type = value.type;
     if (type === 'session.input_transcript.delta') {
       this.lastUserSpeech = epoch();
+      // Voice safety net: "stop" while a task runs stops the arm without waiting for the model.
+      if (
+        this.taskRunning &&
+        typeof value.delta === 'string' &&
+        /\b(stop|berhenti|freeze|cancel|enough)\b/i.test(value.delta)
+      )
+        void this.stopRobot('voice_keyword');
     } else if (type === 'session.output_audio.delta' && this.lastUserSpeech !== undefined) {
       const gap = epoch() - this.lastUserSpeech;
       this.lastUserSpeech = undefined;

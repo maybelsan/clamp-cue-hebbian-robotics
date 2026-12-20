@@ -39,6 +39,14 @@ export const toolDefinitions: FunctionTool[] = [
   },
   {
     type: 'function',
+    name: 'stop_robot',
+    strict: true,
+    description:
+      'Immediately stop all arm motion, including a running task. Call this whenever the user says stop, wait, cancel or similar. Always allowed.',
+    parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
+  },
+  {
+    type: 'function',
     name: 'log_taken',
     strict: true,
     description: 'Record that the user says they took a medication prop (MED_A, MED_B or ALLERGY_X).',
@@ -149,15 +157,15 @@ async function robotTask(args: Record<string, unknown>) {
       };
   }
   const t0 = epoch();
-  director.helpBegin(instruction);
+  const gen = director.helpBegin(instruction);
   const run = robot.task(instruction, t0).then(
     (r) => {
-      director.helpEnd();
+      director.helpEnd(gen);
       logEvent('tool', { name: 'robot_task', phase: 'finished', instruction, ...r });
       return r;
     },
     (e: unknown) => {
-      director.helpEnd();
+      director.helpEnd(gen);
       const r = { ok: false, summary: `Robot task failed: ${e instanceof Error ? e.message : 'error'}` };
       logEvent('tool', { name: 'robot_task', phase: 'finished', instruction, ...r });
       return r as Awaited<ReturnType<typeof robot.task>>;
@@ -169,10 +177,13 @@ async function robotTask(args: Record<string, unknown>) {
   ]);
   if (first) return { ...first, ...(isMed ? { verdict: 'ALLOW' } : {}) };
   // Still running: tell Live when it ends instead of holding the delegation open.
-  void run.then((r) =>
-    director.announce(
-      `Speak now: the arm task "${instruction.slice(0, 120)}" ${r.ok ? 'finished' : 'failed'}${r.summary ? `: ${String(r.summary).slice(0, 200)}` : ''}. Tell the user in one short line, in character.`,
-    ),
+  void run.then(
+    (r) =>
+      // Skip the announcement if the task was stopped (stop_robot already explained it).
+      director.isCurrentTask(gen) &&
+      director.announce(
+        `Speak now: the arm task "${instruction.slice(0, 120)}" ${r.ok ? 'finished' : 'failed'}${r.summary ? `: ${String(r.summary).slice(0, 200)}` : ''}. Tell the user in one short line, in character.`,
+      ),
   );
   return {
     ok: true,
@@ -218,6 +229,7 @@ export async function executeTool(
     if (name === 'robot_task') result = await robotTask(args);
     else if (name === 'log_taken') result = await logTaken(args);
     else if (name === 'set_reminder') result = setReminder(args);
+    else if (name === 'stop_robot') result = await director.stopRobot('tool');
     else result = { ok: false, reason: `Unknown tool ${name.slice(0, 40)}.` };
   } catch (e) {
     result = { ok: false, reason: e instanceof Error ? e.message.slice(0, 200) : 'Tool failed.' };
