@@ -2,7 +2,7 @@
 
 ![Clamp Cue — Pick up where you left off.](docs/images/clamp-cue.svg)
 
-**Meet Clamp, the desk robot behind Clamp Cue.** When a call interrupts a task, Clamp can remind you what you confirmed and what’s still open.
+**Clamp Cue is the platform for Clamp, our SO-101 desk robot.** When a call interrupts a task, Clamp can remind you what you confirmed and what’s still open.
 
 We designed Clamp Cue with remote workers, people with disabilities and people in high-pressure roles such as investment banking in mind. You can type a request or use voice. For people with limited reach, the simulation shows how an arm could bring a lightweight container to a nearby tray.
 
@@ -26,7 +26,9 @@ In Clamp Cue’s simulation, **only your confirmation counts**. Ask twice and wa
 
 The interesting decision is **when to interrupt**. The same distraction can wait while you finish a check, then earn a playful focus cue once you’re done.
 
-The public game uses a virtual arm. The operator console and rehearsal below run locally.
+**For visitors** — Open [clamp.johntan.blog](https://clamp.johntan.blog/) and choose **Quick play** to try the virtual arm without a camera.
+
+**For operators** — The console and desk rehearsal run on your Mac. **Public demo ↗** opens the game in a separate tab. A 127.0.0.1 link only reaches the device that opens it.
 
 ## Open Clamp Cue
 

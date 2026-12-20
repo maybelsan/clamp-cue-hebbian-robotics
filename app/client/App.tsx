@@ -46,7 +46,7 @@ export function App() {
   const [mode, setMode] = useState<'desk' | 'setup' | 'console'>('desk');
   const [configured, setConfigured] = useState<boolean>();
   useEffect(() => {
-    document.title = 'Clamp Cue · Desk companion';
+    document.title = 'Clamp Cue · Operator console';
     fetch('/api/config', { cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) throw new Error();
@@ -58,7 +58,17 @@ export function App() {
   return (
     <div className="gatekeep">
       <nav aria-label="Clamp Cue workspace">
-        <strong>Clamp Cue</strong>
+        <div className="cue-brand">
+          <strong>Clamp Cue</strong>
+          <a
+            href="https://clamp.johntan.blog/"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Public demo at clamp.johntan.blog (opens in a new tab)"
+          >
+            Public demo ↗
+          </a>
+        </div>
         <div>
           <button
             aria-pressed={mode === 'desk'}
@@ -337,7 +347,7 @@ function LiveConsole() {
     <div className="app buddy-app">
       <header className="topbar">
         <div className="brand">
-          <span>Clamp Cue · SO-101</span>
+          <span>Clamp · SO-101</span>
           <h1>Clamp is here</h1>
         </div>
         <div className="buddy-chips">

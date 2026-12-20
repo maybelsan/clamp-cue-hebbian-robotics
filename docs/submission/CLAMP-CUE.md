@@ -4,7 +4,7 @@ Use the four teammates’ actual backgrounds in the team line. Verify the video 
 
 ## Team line
 
-Mabel, Felix, Michael and John built Clamp Cue, a desk companion that remembers unfinished tasks across interruptions. Add each member’s verified background before submitting.
+Mabel, Felix, Michael and John built Clamp Cue, the platform that helps our desk robot Clamp remember unfinished tasks. Add each member’s verified background before submitting.
 
 ## One minute on camera
 
@@ -18,12 +18,12 @@ Mabel, Felix, Michael and John built Clamp Cue, a desk companion that remembers 
 
 I picked up a box, got distracted and came back. Did I finish the task? A photo couldn’t tell me.
 
-At the Hebbian Robotics × OpenAI hackathon in Singapore we built Clamp Cue. We had remote workers, people with disabilities and people in high-pressure jobs in mind. What would help someone get back on track after a call? What if a snack is just out of reach?
+At the Hebbian Robotics × OpenAI hackathon in Singapore we built Clamp Cue, the platform for our desk robot, Clamp. We had remote workers, people with disabilities and people in high-pressure jobs in mind. What would help someone get back on track after a call? What if a snack is just out of reach?
 
-Our robot, Clamp, gives focus cues. Our tray simulation explores how an arm could bring a container closer. In our local simulation, it waits for a person to confirm an unfinished check and remembers the answer when asked again. We used empty props to explore when a robot should interrupt and when it should wait.
+Clamp gives focus cues. In our local simulation, Clamp Cue waits for you to confirm a check and remembers your answer when you ask again. A second simulation shows how an arm could bring a container closer. We used empty props to explore when a robot should interrupt and when it should wait.
 
 Watch our one-minute demo [public YouTube link]
 
 ## X draft
 
-A call interrupts you. Did you finish that task? Meet Clamp Cue, a desk companion that helps you pick up where you left off. Watch Clamp remember a confirmed check in our simulation. Built with Hebbian RUA and OpenAI. [public YouTube link]
+A call interrupts you. Did you finish that task? Meet Clamp Cue, the platform for our desk robot, Clamp. Watch how a confirmed check changes the answer in our simulation. Built with Hebbian RUA and OpenAI. [public YouTube link]
