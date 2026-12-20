@@ -14,7 +14,23 @@ const BIG = /\b(a lot|far|all the way)\b/;
 const FILLER = /\b(please|pls|lah|leh|lor|can|could|you|just|now|the|to|a|bit|little|clamp|buddy|robot|arm|hey|ok|okay)\b/g;
 // phrases that look like commands but are not
 const NEG =
-  /\b(what'?s up|wassup|what up|all right|alright|right now|right away|that'?s right|you'?re right|right\?|(i|we|he|she|they|i'?ve|had|just|already) left|pick me up|pick (him|her) up|later)\b/;
+  /\b(what'?s up|wassup|what up|all right|alright|right now|right away|that'?s right|you'?re right|right\?|(i|we|he|she|they|i'?ve|had|just|already) left|pick me up|pick (him|her) up|later|back to (work|bed|sleep|school)|going home|go(ing)? to (work|bed)|(stop|don'?t|do not|not|never)\b(\s+\w+){0,2}\s+(left|right|up|down|forward|back|away|closer))\b/;
+// Medication talk must never move the arm via the fast path (local copy of tools.ts MED_WORDS).
+export const MED_WORDS =
+  /\b(meds?|medicines?|medications?|pills?|tablets?|capsules?|drugs?|allerg\w*|panadol|paracetamol|ibuprofen|vitamins?|supplements?|strips?|sleeping|dose|box)\b/i;
+export const STOP_RE = /\b(stop|berhenti|freeze|cancel|enough|halt|tahan|jangan|too far)\b/i;
+// "box A/B/X" -> MED_A / MED_B / ALLERGY_X; also recovers the code from the instruction text.
+export function medItem(item: unknown, instruction = ''): string {
+  const norm = (v: string) => {
+    const x = v.trim().toUpperCase().replace(/[\s-]+/g, '_').slice(0, 40);
+    const m = /^(?:BOX|MED)_?([ABX])$/.exec(x);
+    return m ? (m[1] === 'X' ? 'ALLERGY_X' : `MED_${m[1]}`) : x;
+  };
+  const n = typeof item === 'string' ? norm(item) : '';
+  if (/^(MED_[A-Z0-9_]+|ALLERGY_X)$/.test(n)) return n;
+  const m = /\bbox\s+([abx])\b/i.exec(instruction);
+  return m ? norm(`box ${m[1]}`) : n;
+}
 
 export function hasName(t: string, extra?: string) {
   const names = extra ? [...NAMES, extra.toLowerCase()] : NAMES;
@@ -23,7 +39,8 @@ export function hasName(t: string, extra?: string) {
 
 export function parse(raw: string, last?: { dx: number; dy: number; dz: number }): FastCmd[] {
   const t = raw.toLowerCase().replace(/[.,!?]/g, (c) => (c === '?' ? ' ?' : ' '));
-  if (NEG.test(t)) return [];
+  if (NEG.test(t) || MED_WORDS.test(t)) return [];
+  const u = t.replace(/pick (it|that|this) up/g, ' pickup ');
   const out: FastCmd[] = [];
   const words = t.replace(FILLER, ' ').split(/\s+/).filter(Boolean);
   const short = words.length <= 3;
@@ -33,7 +50,7 @@ export function parse(raw: string, last?: { dx: number; dy: number; dz: number }
   if (/\b(wave|wave hello|say hi)\b/.test(t)) out.push({ kind: 'gesture', key: 'g:wave', label: 'wave', name: 'wave' });
   if (/\b(nod|say yes)\b/.test(t)) out.push({ kind: 'gesture', key: 'g:nod_yes', label: 'nod', name: 'nod_yes' });
 
-  const homey = /\b(go home|come home|home|go back|come back|return)\b/.test(t) && !AMOUNT.test(t);
+  const homey = /\b(go home|come home|go back|come back)\b/.test(t) && !AMOUNT.test(t);
   if (homey) out.push({ kind: 'home', key: 'home', label: 'go home' });
 
   if (!homey && gated) {
@@ -41,8 +58,8 @@ export function parse(raw: string, last?: { dx: number; dy: number; dz: number }
       out.push({ kind: 'nudge', key, label: `nudge ${label} ${Math.abs(dx || dy || dz)} mm`, dx, dy, dz });
     if (/\bleft\b/.test(t)) add('n:left', 'left', 0, amt, 0);
     if (/\bright\b/.test(t)) add('n:right', 'right', 0, -amt, 0);
-    if (/\b(up|higher|raise|lift)\b/.test(t)) add('n:up', 'up', 0, 0, amt);
-    if (/\b(down|lower)\b/.test(t)) add('n:down', 'down', 0, 0, -amt);
+    if (/\b(up|higher|raise|lift)\b/.test(u)) add('n:up', 'up', 0, 0, amt);
+    if (/\b(down|lower)\b/.test(u)) add('n:down', 'down', 0, 0, -amt);
     if (/\b(forward|forwards|closer|towards? me|toward me)\b/.test(t)) add('n:fwd', 'toward user', amt, 0, 0);
     if (/\b(back|backward|backwards|away|further)\b/.test(t)) add('n:away', 'away', -amt, 0, 0);
     // bare "more" / "again": repeat last direction

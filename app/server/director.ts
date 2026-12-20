@@ -642,19 +642,45 @@ export class Director {
   private fpLast = 0;
   private fpFired = new Set<string>();
   private fpLastNudge?: { dx: number; dy: number; dz: number };
+  private fpStopUntil = 0;
+  private fpStopped = false;
+  private fpTimer?: ReturnType<typeof setTimeout>;
   private fastPath(delta: string) {
-    if (!fp.FASTPATH_ON) return;
     const now = epoch();
     if (!this.fpText || now - this.fpLast > 1500) {
       this.fpText = '';
       this.fpFirst = now;
       this.fpFired.clear();
+      this.fpStopped = false;
     }
     this.fpLast = now;
     this.fpText += delta;
-    if (this.taskRunning) return;
-    const t = this.fpText.toLowerCase();
-    if (!fp.hasName(t, persona.name) && !fp.recentArm()) return;
+    // Voice safety net: stop words (on the accumulated text, so split deltas still match) stop the arm
+    // while a task runs or after any recent arm action; then lock the fast path out for 3 s.
+    if (
+      !this.fpStopped &&
+      (this.taskRunning || fp.recentArm()) &&
+      fp.STOP_RE.test(this.fpText)
+    ) {
+      this.fpStopped = true;
+      this.fpStopUntil = now + 3000;
+      this.fpText = '';
+      if (this.fpTimer) clearTimeout(this.fpTimer);
+      void this.stopRobot('voice_keyword');
+      return;
+    }
+    if (!fp.FASTPATH_ON || now < this.fpStopUntil) return;
+    // Skip a trailing partial word ("up" of "upset"); a 120 ms quiet-gap timer re-parses the full text.
+    if (this.fpTimer) clearTimeout(this.fpTimer);
+    const cut = this.fpText.search(/[\s.,!?;:]\S*$/);
+    this.fpScan(cut > 0 ? this.fpText.slice(0, cut) : '');
+    this.fpTimer = setTimeout(() => this.fpScan(this.fpText), 120);
+  }
+  private fpScan(text: string) {
+    const now = epoch();
+    if (!text || this.taskRunning || now < this.fpStopUntil) return;
+    const t = text.toLowerCase();
+    if (!fp.hasName(t, persona.name) && !fp.recentArm(8000)) return;
     for (const c of fp.parse(t, this.fpLastNudge)) {
       if (this.fpFired.has(c.key)) continue;
       this.fpFired.add(c.key);
@@ -689,13 +715,6 @@ export class Director {
     if (type === 'session.input_transcript.delta') {
       // Late transcript deltas during/just after a reply must not re-arm the turn timer.
       if (this.lastAudioAt === undefined || epoch() - this.lastAudioAt > 3000) this.lastUserSpeech = epoch();
-      // Voice safety net: "stop" while a task runs stops the arm without waiting for the model.
-      if (
-        (this.taskRunning || (fp.FASTPATH_ON && fp.recentArm())) &&
-        typeof value.delta === 'string' &&
-        /\b(stop|berhenti|freeze|cancel|enough)\b/i.test(value.delta)
-      )
-        void this.stopRobot('voice_keyword');
       if (typeof value.delta === 'string') this.fastPath(value.delta);
     } else if (type === 'session.output_audio.delta') {
       if (this.lastUserSpeech !== undefined) {

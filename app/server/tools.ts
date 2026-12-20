@@ -70,7 +70,7 @@ export const toolDefinitions: FunctionTool[] = [
     strict: true,
     description:
       "LIVE DRIVE (~0.1 s to start, ~1 s per step). For quick 'move a bit left / up / closer / grab it / let go' commands, " +
-      "call nudge repeatedly in small steps while watching CLAMP'S EYE (the arm camera panel), correcting after each step. " +
+      "call nudge repeatedly in small steps while watching CLAMP'S EYE (a handheld desk camera that may shake; it is NOT your arm pose, so ground claims about where the arm is on these tool results), correcting after each step. " +
       "Max 50 mm per axis per call. Directions are from the user's point of view: dx_mm + = toward the user, " +
       "dy_mm + = the user's left, dz_mm + = up. grip: open or close the gripper (none = leave it). " +
       'Use robot_task only for full multi-step jobs (fetch or move an object end to end).',
@@ -134,15 +134,7 @@ export const toolDefinitions: FunctionTool[] = [
 
 const MED_CODE = /^(MED_[A-Z0-9_]+|ALLERGY_X)$/;
 const MED_WORDS =
-  /\b(meds?|medicines?|medications?|pills?|tablets?|capsules?|drugs?|allerg\w*|panadol|paracetamol|ibuprofen)\b/i;
-const normItem = (item: unknown) =>
-  typeof item === 'string'
-    ? item
-        .trim()
-        .toUpperCase()
-        .replace(/[\s-]+/g, '_')
-        .slice(0, 40)
-    : '';
+  /\b(meds?|medicines?|medications?|pills?|tablets?|capsules?|drugs?|allerg\w*|panadol|paracetamol|ibuprofen|vitamins?|supplements?|strips?|sleeping|dose|box)\b/i;
 
 function mabel(item: string, action: 'deliver_item' | 'taken'): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
@@ -182,7 +174,7 @@ const str = (v: unknown, max = 300) => (typeof v === 'string' ? v.slice(0, max) 
 async function robotTask(args: Record<string, unknown>) {
   const instruction = str(args.instruction, 400).trim();
   if (!instruction) return { ok: false, reason: 'Empty instruction.' };
-  const item = normItem(args.item);
+  const item = fp.medItem(args.item, instruction);
   const isMed = MED_CODE.test(item);
   if (director.taskRunning)
     return { ok: false, reason: 'The arm is already doing a task. Wait for it to finish.' };
@@ -252,7 +244,7 @@ async function robotTask(args: Record<string, unknown>) {
 }
 
 async function logTaken(args: Record<string, unknown>) {
-  const item = normItem(args.item);
+  const item = fp.medItem(args.item);
   if (!MED_CODE.test(item)) return { ok: false, reason: 'Use MED_A, MED_B or ALLERGY_X.' };
   try {
     const r = await mabel(item, 'taken');
