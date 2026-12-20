@@ -29,6 +29,9 @@ class ActionType(str, Enum):
     NONE = "none"
     BLOCK_ITEM = "block_item"
     DELIVER_ITEM = "deliver_item"
+    HANDOFF_SNACK = "handoff_snack"  # Safe hands-free accessibility hover/handoff
+    FEED_ASSIST = "feed_assist"      # 3-stage clamped visual-aligned feeding trajectory
+    KAYA_DIP_AND_FEED = "kaya_dip_and_feed"  # Open taped box -> pick toast -> dip kaya -> feed
     UNCOVER_AND_GRAB = "uncover_and_grab"
     EMOTE = "emote"
 
@@ -54,6 +57,9 @@ class ProposedAction(BaseModel):
     target_item: str
     target_zone: Zone = Zone.ACTIVE
     cover_item: str | None = None
+    signal_confirmed: bool = False
+    target_offset_y_mm: float = 0.0
+    target_offset_z_mm: float = 0.0
     vlm_reason: str = ""
     roast_line: str = ""
 
