@@ -24,9 +24,24 @@ class MemoryStore:
         self._events: list[EpisodicEvent] = []
         self._rules: list[SafetyRule] = [
             SafetyRule(
+                rule_text="Max 1 MORNING DOSE (MED_A / Prop A) per session",
+                item_name="MED_A",
+                max_count=1,
+            ),
+            SafetyRule(
                 rule_text="Max 1 MORNING DOSE (Prop A) per session",
                 item_name="A",
                 max_count=1,
+            ),
+            SafetyRule(
+                rule_text="Max 1 EVENING DOSE (MED_B) per session",
+                item_name="MED_B",
+                max_count=1,
+            ),
+            SafetyRule(
+                rule_text="CONTRAINDICATED: Never deliver ALLERGY_X",
+                item_name="ALLERGY_X",
+                max_count=0,
             ),
             SafetyRule(
                 rule_text="Max 2 COFFEE per session",

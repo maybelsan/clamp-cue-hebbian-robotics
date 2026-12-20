@@ -1,5 +1,9 @@
 """Automated safety audit and token-saver tests for Gatekeep."""
 
+import json
+import threading
+import urllib.request
+
 import numpy as np
 
 from deja_undo.auditor import SafetyAuditor
@@ -13,6 +17,7 @@ from deja_undo.models import (
     Zone,
 )
 from deja_undo.robot_bridge import RobotBridge
+from deja_undo.server import AppState, create_server
 from deja_undo.vision_gate import LocalVisionGate
 
 
@@ -127,3 +132,46 @@ def test_tutor_mode_allows_coaching_while_enforcing_forbidden_zone() -> None:
         unsafe, store.get_events(), store.get_rules(), mode=RobotMode.TUTOR
     )
     assert rec_block.verdict == AuditVerdict.BLOCK
+
+
+def test_http_api_contract_for_healthcare_meds_and_computer_use() -> None:
+    state = AppState(memory=MemoryStore(url="", key=""))
+    srv = create_server(host="127.0.0.1", port=0, state=state)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        base = f"http://127.0.0.1:{port}"
+
+        def post(path: str, body: dict) -> dict:
+            req = urllib.request.Request(
+                base + path,
+                data=json.dumps(body).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+
+        # 1. Contraindicated ALLERGY_X is always blocked
+        r1 = post("/api/simulate", {"item": "ALLERGY_X", "action": "deliver_item"})
+        assert r1["verdict"] == "BLOCK"
+        assert r1["executed_action"] == "block_item"
+
+        # 2. MED_A allowed first time, then logged taken -> second request triggers INTERVENE
+        r2 = post("/api/simulate", {"item": "MED_A", "action": "deliver_item"})
+        assert r2["verdict"] == "ALLOW"
+        post("/api/simulate", {"item": "MED_A", "action": "taken"})
+        r3 = post("/api/simulate", {"item": "MED_A", "action": "deliver_item"})
+        assert r3["verdict"] == "INTERVENE"
+
+        # 3. Mode toggle works via /api/mode
+        r4 = post("/api/mode", {"mode": "TUTOR"})
+        assert r4["mode"] == "TUTOR"
+        with urllib.request.urlopen(base + "/api/state") as resp:
+            st = json.loads(resp.read().decode("utf-8"))
+        assert st["mode"] == "TUTOR"
+        assert len(st["audits"]) == 3
+    finally:
+        srv.shutdown()
+        srv.server_close()
