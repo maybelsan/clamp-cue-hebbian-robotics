@@ -13,6 +13,7 @@ from typing import Any
 
 import cv2
 import numpy as np
+from dotenv import load_dotenv
 from openai import OpenAI
 
 from deja_undo.feeding import FeedingController
@@ -141,6 +142,7 @@ class RobotBridge:
             print(f"[RUA DRY-RUN ({self.robot_id})] {proposal.action.value} -> {prompt}")
             return f"dry-run:{proposal.action.value}"
 
+        load_dotenv()
         rua = self._rua or _import_rua()
         token = _get_rua_token()
         client = rua.RuaClient(server=self.api_url, robot=self.robot_id, bearer_token=token)
