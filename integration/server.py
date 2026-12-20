@@ -1,6 +1,8 @@
 """Loopback companion to the existing Gatekeep rehearsal. No hardware routes."""
 
 import argparse
+import hmac
+import sys
 import json
 import os
 import secrets
@@ -16,6 +18,9 @@ import tray
 import lid
 from arm import SimArm
 from memory import HERE, Conflict, Invalid
+
+sys.path.insert(0, str(HERE.parent / "robot"))
+from controller_auth import credentials
 
 DESK = tuple(memory.CLAMP_ITEMS)
 LOCAL = "127.0.0.1"
@@ -217,7 +222,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; connect-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            "default-src 'none'; connect-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; frame-ancestors http://127.0.0.1:3000; base-uri 'none'; form-action 'none'",
         )
         self.end_headers()
         self.wfile.write(body)
@@ -309,9 +314,44 @@ class Handler(BaseHTTPRequestHandler):
             )
         self.send(404, {"error": "Unknown route."})
 
+    def console(self, raw):
+        # Signatures are for this rehearsal only. Never accept the robot bearer token.
+        signature = self.headers.get("X-Desk-Console", "")
+        if not signature or not signature.isascii() or not secrets.compare_digest(
+            signature, hmac.digest(credentials()["operator"].encode(), raw, "sha256").hex()
+        ):
+            raise PermissionError()
+        data = json.loads(raw)
+        fields(data, "item", "action", "request", "timestamp")
+        props = {"MED_A": "A", "MED_B": "B", "ALLERGY_X": "X"}
+        if not isinstance(data["item"], str) or data["item"] not in props:
+            raise Invalid("Unknown prop.")
+        item = props[data["item"]]
+        stamp = data["timestamp"]
+        if type(stamp) is not int or data["action"] not in ("taken", "deliver_item"):
+            raise Invalid("Invalid console command.")
+        request = UUID(uid(data["request"]))
+        state = memory.snapshot()
+        command = dict(kind="request", item=item)
+        if data["action"] == "taken":
+            if item != "A" or not state["pending"] or stamp < int(state["checked"].timestamp() * 1000):
+                raise Conflict("Show A first, then confirm the pending check.")
+            command = dict(kind="confirm", item=item, observation=str(state["pending"]))
+        result = self.server.act("user", command, request, state["round"], stamp)
+        # Only ALLOW can dispatch hardware in Clamp. Never issue it here.
+        verdict = result["verdict"]
+        if verdict == "ALLOW":
+            raise Conflict("Rehearsal cannot authorize motion.")
+        return self.send(200, dict(verdict=verdict, reason=result["reason"],
+                                   logged=verdict == "CONFIRMED", simulated=True))
+
     def submit(self):
         bridge = self.path == "/api/observe" and "X-Desk-Bridge" in self.headers
-        if bridge:
+        console = self.path == "/api/simulate"
+        if console:
+            if not self.headers.get("X-Desk-Console"):
+                raise PermissionError()
+        elif bridge:
             if not secrets.compare_digest(
                 self.headers["X-Desk-Bridge"], self.server.bridge
             ):
@@ -328,6 +368,8 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(size)
         if len(raw) != size:
             raise Invalid("Incomplete data.")
+        if console:
+            return self.console(raw)
         if self.path == "/api/voice":
             return self.send(200, {"text": sensors.transcribe(raw)})
         if self.path in ("/api/frame", "/api/snack-frame"):

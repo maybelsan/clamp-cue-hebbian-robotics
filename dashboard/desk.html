@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DéjàUndo · Desk Buddy</title>
+<title>Clamp Cue · Desk rehearsal</title>
 <meta name="desk-session" content="__SESSION__">
 <script src="/desk.js" defer></script>
 <link rel="icon" href="data:,">
@@ -114,11 +114,55 @@ a{color:var(--green)}
 #frame span:last-child{background:#af130044}
 .layout>div{min-width:0}
 @media(max-width:640px){.hero{padding:22px}.hero h1{font-size:36px}.panel+.panel{margin-top:12px}.status{gap:8px}.layout{display:flex;flex-direction:column}.connection{order:3;width:100%}.kicker{letter-spacing:.6px}.hero .kicker{font-size:10px}.heading{gap:6px}}
+
+header{padding:14px 0}
+.jump{margin:14px 0 0;display:grid;grid-template-columns:repeat(5,1fr);background:white;border-radius:16px;padding:5px}
+.jump a{padding:10px 5px;border-radius:11px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600;text-align:center}
+.jump a:hover,.jump a:focus-visible{background:var(--lime)}
+.panel{scroll-margin-top:14px}
+.panel:target{border-color:var(--green);box-shadow:0 0 0 3px #00695418}
+#pending{margin:0 0 10px;border:1px solid #eadc9d}
+#snacks{margin-bottom:20px}
+#snacks section{padding:18px;border-radius:16px;background:#eff5e9}
+#snacks h3{font-size:16px}
+#snacks .row button{flex-grow:0}
+#snacks section button{background:var(--ink);color:white}
+#snacks section button:hover:enabled{background:#286054}
+@media(min-width:981px){.hero{min-height:216px;padding:22px 30px}.hero h1{font-size:clamp(36px,4vw,52px);margin:12px 0 8px}#explain{min-height:0}.panel{padding:19px}.layout{margin-top:14px}}
+@media(max-width:640px){.jump{display:flex;flex-wrap:wrap}.jump a{flex:1 0 auto;font-size:13px;padding:9px}.hero h1{max-width:100%}#snacks .row button{flex-grow:1}}
+/* Compact rehearsal inside the local console. */
+.embedded{--paper:#faf9f6;--line:#e2e5dc;--ink:#252923;--green:#3f6640;--mute:#5c6859}
+.embedded body{font-size:14px}
+.embedded :is(main,header){width:calc(100% - 24px);max-width:1120px}
+.embedded header{padding:10px 0;gap:8px}
+.embedded .brand{display:none}
+.embedded .connection{order:0;width:auto;padding-left:5px}
+.embedded .hero{min-height:0;padding:16px 20px;border-radius:17px;background:linear-gradient(115deg,#173930,#315a45)}
+.embedded .hero h1{font-size:clamp(26px,4.5vw,40px);margin:10px 0 6px;max-width:70%}
+.embedded #drawing{width:30%;right:1%}
+.embedded #explain{font-size:14px;max-width:69%;min-height:0}
+.embedded .status{margin-top:9px;gap:6px 12px}
+.embedded .jump{display:none!important;margin-top:10px;padding:3px;border-radius:12px}
+.embedded .jump a{font-size:13px;padding:8px 4px}
+.embedded .layout{margin:10px 0;gap:10px}
+.embedded .panel{padding:15px;border-radius:16px;scroll-margin-top:8px;overflow-wrap:anywhere}
+.embedded .panel+.panel{margin-top:10px}
+.embedded .panel:focus{outline:2px solid var(--green);outline-offset:1px}
+.embedded h2{font-size:17px}
+.embedded .prop{padding:8px 0;gap:7px}
+.embedded .prop button{padding:6px 10px}
+.embedded #pending{padding:11px;margin:8px 0 0}
+.embedded #history{max-height:290px}
+.embedded .entry{padding:9px 0}
+.embedded .empty{padding:22px 8px}
+@media(min-width:810px){.embedded .layout{grid-template-columns:1.08fr 1fr}}
+@media(max-width:640px){.embedded :is(.hero h1,#explain){max-width:100%}.embedded .hero{padding:15px}.embedded .row{gap:6px}.embedded .panel{padding:12px}}
+@media(max-width:440px){.embedded header .row{width:100%}.embedded header button{flex:1}.embedded .jump{display:grid;grid-template-columns:repeat(3,1fr)}.embedded .connection{font-size:12px}.embedded .prop button{font-size:13px;padding:6px}}
 </style>
 </head>
 <body>
 <header>
-<div class="brand"><svg class="logo" aria-hidden="true" viewBox="0 0 40 40"><rect width="40" height="40" rx="12" fill="#133c37"/><path d="M12 15a11 11 0 1 1-1 10M11 8v9h9" stroke="#dcfc7a" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="21" cy="21" r="3" fill="#dcfc7a"/></svg>DéjàUndo</div>
+<div class="brand"><svg class="logo" aria-hidden="true" viewBox="0 0 40 40"><rect width="40" height="40" rx="12" fill="#133c37"/><path d="M12 15a11 11 0 1 1-1 10M11 8v9h9" stroke="#dcfc7a" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="21" cy="21" r="3" fill="#dcfc7a"/></svg>Clamp Cue</div>
 <div class="connection"><i id="dot"></i><span id="link" role="status">Connecting…</span></div>
 <div class="row"><button id="sound" aria-pressed="false">Voice off</button><button id="new">New round</button></div>
 </header>
@@ -161,17 +205,20 @@ a{color:var(--green)}
 <g id="box"><path d="M89 174l36-7 24 8-37 8z" fill="#edffb6"/><path d="M89 174l23 9v37l-23-10z" fill="#9db94b"/><path d="M112 183l37-8v37l-37 8z" fill="#dcfc7a"/><text id="letter" transform="translate(131 208) skewY(-12)" font-family="system-ui" font-weight="800" text-anchor="middle" font-size="25" fill="#163931">A</text></g>
 </svg>
 </section>
+<nav class="jump" aria-label="Rehearsal shortcuts">
+<a href="#check">Box check</a><a href="#focusPanel">Focus</a><a href="#events">Memory</a><a href="#askDesk">Ask Clamp</a><a href="#snacks">Snack demo</a>
+</nav>
 <div class="layout">
 <div>
-<section class="panel">
+<section class="panel" id="check" tabindex="-1">
 <div class="heading"><h2>Morning check</h2><select id="zoneChoice" aria-label="Simulated box location"><option value="ACTIVE">Active zone</option><option value="FAR">Far tray</option><option value="FORBIDDEN">Forbidden zone</option></select></div>
 <div class="prop"><span class="tile">A</span><div><b>Box A</b><small id="plan">Scheduled · once</small></div><button data-ask="A">Ask for A</button><button class="ask" data-see="A">Show A</button></div>
-<div class="prop"><span class="tile b">B</span><div><b>Box B</b><small>Off plan</small></div><button data-ask="B">Ask for B</button><button class="ask" data-see="B">Show B</button></div>
-<div class="prop"><span class="tile x">X</span><div><b>Box X</b><small>Restricted</small></div><button data-ask="X">Ask for X</button><button class="ask" data-see="X">Show X</button></div>
 <div id="pending" hidden>
 <b>Did you complete the empty box A check?</b>
 <div class="row"><button id="confirm" class="ask">Yes, log A</button><button id="dismiss">Leave unconfirmed</button></div>
 </div>
+<div class="prop"><span class="tile b">B</span><div><b>Box B</b><small>Off plan</small></div><button data-ask="B">Ask for B</button><button class="ask" data-see="B">Show B</button></div>
+<div class="prop"><span class="tile x">X</span><div><b>Box X</b><small>Restricted</small></div><button data-ask="X">Ask for X</button><button class="ask" data-see="X">Show X</button></div>
 <p class="muted">“Show” simulates a sighting. Only your confirmation counts.</p>
 <details id="camera"><summary>Scan a printed box label</summary>
 <p class="muted">Use <a href="/tags.png" target="_blank" rel="noopener">labels A, B and X</a> from left to right. Point the camera at one empty box. A single frame is processed on this Mac and discarded.</p>
@@ -179,21 +226,35 @@ a{color:var(--green)}
 <div class="row"><button id="preview">Preview camera</button><button id="scan" hidden>Scan once</button><button id="scanSnack" hidden>Scan snack label</button><button id="unclear">Simulate hidden box</button></div>
 </details>
 </section>
-<section class="panel">
-<div class="heading"><h2>Ask the desk</h2><small>Review speech before sending</small></div>
+<section class="panel" id="askDesk" tabindex="-1">
+<div class="heading"><h2>Ask Clamp</h2><small>Review speech before sending</small></div>
 <form id="command"><input aria-label="Desk command" autocomplete="off" maxlength="100" placeholder="Did I log A?" required><button type="button" id="voice">Dictate</button><button>Send</button></form>
 <div class="row"><button id="recall">Did I log A?</button><button id="schedule">Remind me in 1 min</button></div>
 <p class="muted">Try “Bring me A” or “Remind me about A in 5 minutes”.</p>
 </section>
 </div>
 <div>
-<section class="panel">
+<section class="panel" id="focusPanel" tabindex="-1">
+<div class="heading"><h2>Focus with Clamp</h2><button class="ask" id="focus">Focus for 25 min</button></div>
+<p id="buddy" class="muted"></p>
+<p id="today" class="muted"></p>
+<div id="samples" class="row"><button data-signal="down">Look down</button><button data-signal="video">Open a video</button><button data-signal="work">Back to work</button></div>
+<div id="sim">SO-101 simulator · Waiting for a focus cue</div>
+</section>
+<section class="panel" id="events" tabindex="-1">
+<div class="heading"><h2>Shared memory</h2><small>Latest first · SGT</small></div>
+<ol id="history"></ol>
+<details><summary>Rules for this round</summary><ul id="rules"></ul></details>
+</section>
+</div>
+</div>
+<section class="panel" id="snacks" tabindex="-1">
 <div class="heading"><h2>Bring my snack to the tray</h2><small>Simulation</small></div>
 <p class="muted">Choose a snack and scan its empty container. The label identifies the box. Only one transfer is allowed per round.</p>
 <section aria-label="Audience demo" style="margin:14px 0">
-<h3 style="margin:0">Audience demo · Simulation</h3>
+<h3 style="margin:0">Let the audience choose</h3>
 <p id="audienceLine" class="muted" role="status" aria-live="polite">Ask the audience: plain or dip? Their choice starts a fresh rehearsal and archives this round.</p>
-<div class="row"><button id="demoPlain">Audience chose plain</button><button id="demoDip">Audience chose dip</button><button id="demoReveal" hidden>Show tuna first</button><button id="demoDeliver" hidden>Swap to kaya and serve</button></div>
+<div class="row"><button id="demoPlain">Plain toast</button><button id="demoDip">Dry dip</button><button id="demoReveal" hidden>Show tuna first</button><button id="demoDeliver" hidden>Swap to kaya and serve</button></div>
 </section>
 <div class="row"><select id="snackChoice" aria-label="Snack"><option value="KAYA_TOAST">Kaya toast</option><option value="TUNA_SANDWICH">Tuna sandwich</option></select><button id="snackSample">Scan sample label</button><button class="ask" id="snackBring">Bring to tray</button></div>
 <div class="row"><button id="prepareKaya">Open box and bring toast</button><label><input id="dipKaya" type="checkbox"> Optional dry dip</label></div>
@@ -203,20 +264,6 @@ a{color:var(--green)}
 <div class="row"><a href="/snack-closed.jpg" target="_blank" rel="noopener">Closed, labeled boxes</a><a href="/snack-open.jpg" target="_blank" rel="noopener">Open boxes and snacks</a></div>
 </details>
 </section>
-<section class="panel">
-<div class="heading"><h2>Desk Buddy</h2><button class="ask" id="focus">Focus for 25 min</button></div>
-<p id="buddy" class="muted"></p>
-<p id="today" class="muted"></p>
-<div id="samples" class="row"><button data-signal="down">Look down</button><button data-signal="video">Open a video</button><button data-signal="work">Back to work</button></div>
-<div id="sim">SO-101 simulator · Waiting for a focus cue</div>
-</section>
-<section class="panel">
-<div class="heading"><h2>Shared memory</h2><small>Latest first · SGT</small></div>
-<ol id="history"></ol>
-<details><summary>Rules for this round</summary><ul id="rules"></ul></details>
-</section>
-</div>
-</div>
-<footer><span>Local rehearsal · Fictional props only · No medical advice or physical commands</span><span>DéjàUndo × Desk Buddy</span></footer>
+<footer><span>Local rehearsal · Fictional props only · No medical advice or physical commands</span><span><a href="https://clamp.johntan.blog/" target="_blank" rel="noopener noreferrer">Play the 20-second stare-down ↗</a></span></footer>
 </main>
 </body></html>

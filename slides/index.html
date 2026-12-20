@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Gatekeep — Pitch Deck</title>
+  <title>Clamp Cue — Pitch Deck</title>
   <style>
     :root {
       --bg: #fafafa;
@@ -191,7 +191,7 @@
 <body>
   <div class="progress"><div class="progress-fill" id="progress-fill"></div></div>
   <header>
-    <div class="brand">Gatekeep <span class="mono" style="color:var(--muted); font-weight:400;">/ host11-robot12</span></div>
+    <div class="brand">Clamp Cue <span class="mono" style="color:var(--muted); font-weight:400;">/ Clamp · SO-101</span></div>
     <div class="controls">
       <button onclick="prev()">← Prev</button>
       <button onclick="next()">Next →</button>
@@ -203,23 +203,23 @@
     <!-- SLIDE 1: HOOK & TEAM -->
     <section class="slide active" data-title="Hook & Team">
       <div class="eyebrow mono">01 / Hook &amp; Team</div>
-      <h1>Robots today have amnesia—and zero guardrails.</h1>
-      <p class="lead">Gatekeep gives any RUA arm episodic memory in Supabase and deterministic physical intervention before a mistake happens.</p>
+      <h1>“Did I finish that, or just pick up the box?”</h1>
+      <p class="lead">Meet Clamp, our desk robot. The Clamp Cue platform helps remote workers, people with disabilities and anyone juggling a busy workday pick up where they left off.</p>
       <div class="grid-3" style="margin-bottom: 20px;">
         <div class="zone-box">
           <div class="mono" style="font-size:12px; color:var(--muted);">ZONE 01</div>
-          <div class="card-title">ACTIVE</div>
-          <div class="card-body">KAYA_TOAST · MED_A · MED_B</div>
+          <div class="card-title">FAR</div>
+          <div class="card-body">Left quarter of the image</div>
         </div>
         <div class="zone-box">
           <div class="mono" style="font-size:12px; color:var(--muted);">ZONE 02</div>
-          <div class="card-title">LOCKED / FAR</div>
-          <div class="card-body">PHONE · Repeat Dose · ALLERGY_X</div>
+          <div class="card-title">ACTIVE</div>
+          <div class="card-body">Middle half · check the label</div>
         </div>
         <div class="zone-box">
           <div class="mono" style="font-size:12px; color:var(--muted);">ZONE 03</div>
           <div class="card-title">FORBIDDEN</div>
-          <div class="card-body">Hot Red Mug (Negative Steering)</div>
+          <div class="card-body">Right quarter · leave it alone</div>
         </div>
       </div>
       <div class="mono" style="font-size:12px; color:var(--muted);">Health-Tech + AI Builders · Singapore · Hebbian RUA × OpenAI × Supabase</div>
@@ -228,29 +228,29 @@
     <!-- SLIDE 2: SINGAPOREAN MORNING (INTERACTIVE) -->
     <section class="slide" data-title="Problem">
       <div class="eyebrow mono">02 / The Problem · Click a timestamp</div>
-      <h1>08:30 Kaya toast. 08:42 TikTok. 09:00 Meds.</h1>
-      <p class="lead">Everyday life is stateful. A stateless VLM only sees the current frame—so it misses context, distraction, and repeat doses.</p>
+      <h1>Kaya toast. A video. A forgotten check.</h1>
+      <p class="lead">Three moments from a simulated morning in Singapore. Choose one to see how Clamp responds.</p>
       <div class="grid-3">
         <div class="card interactive selected" onclick="selectMorning(0, this)">
           <span class="mono" style="font-size:12px; color:var(--muted);">08:30</span>
-          <div class="card-title">Hands-Free Kaya Toast</div>
-          <p class="card-body">Remote workers &amp; people with disabilities need safe, signal-gated assistance without touching the keyboard.</p>
+          <div class="card-title">Kaya toast</div>
+          <p class="card-body">You ask for kaya. Someone shows a box marked tuna.</p>
         </div>
         <div class="card interactive" onclick="selectMorning(1, this)">
           <span class="mono" style="font-size:12px; color:var(--muted);">08:42</span>
-          <div class="card-title">TikTok Doomscroll</div>
-          <p class="card-body">One glance at <span class="mono">PHONE</span> derails flow. A passive robot just watches you scroll.</p>
+          <div class="card-title">One more video</div>
+          <p class="card-body">A video catches your eye halfway through checking box A.</p>
         </div>
         <div class="card interactive" onclick="selectMorning(2, this)">
           <span class="mono" style="font-size:12px; color:var(--muted);">09:00</span>
-          <div class="card-title">Double-Dose Risk</div>
-          <p class="card-body">Forgetful VLMs don’t remember you already took <span class="mono">MED_A</span> 10 minutes ago.</p>
+          <div class="card-title">Back at the desk</div>
+          <p class="card-body">You confirmed A earlier, but the desk looks exactly the same. You ask again.</p>
         </div>
       </div>
       <div class="card" style="margin-top:16px; background:var(--surface-subtle);">
-        <span class="mono" style="font-size:11px; color:var(--muted);">GATEKEEP RESPONSE</span>
+        <span class="mono" style="font-size:11px; color:var(--muted);">CLAMP CUE RESPONSE</span>
         <div id="morning-detail" style="margin-top:6px; font-size:15px; font-weight:500;">
-          0.6s mouth-open signal confirmed → Arm opens taped box, dips kaya toast, hovers safely at X_max = 310mm.
+          The tuna label stops the transfer. Only a matching label can start the simulation.
         </div>
       </div>
     </section>
@@ -258,23 +258,23 @@
     <!-- SLIDE 3: SOLUTION (1:1 MAP) -->
     <section class="slide" data-title="Solution">
       <div class="eyebrow mono">03 / Solution · Separation of Duties</div>
-      <h1>Three layers between a hallucination and your face.</h1>
+      <h1>What makes Clamp change its mind?</h1>
       <div class="card" style="padding:0; overflow:hidden; margin-top:24px;">
-        <div class="table-row" style="background:var(--surface-subtle); font-size:12px; color:var(--muted);" class="mono">
+        <div class="table-row" style="background:var(--surface-subtle); font-size:12px; color:var(--muted);" >
           <div class="mono">FAILURE MODE</div>
-          <div class="mono">GATEKEEP GUARDRAIL</div>
+          <div class="mono">CLAMP CUE RULES</div>
         </div>
         <div class="table-row">
-          <div>Token-burning 1.5s VLM polling</div>
-          <div><b>Zero-token local edge gate:</b> OpenCV zone differencing + MediaPipe <span class="mono">0.6s</span> mouth-open debounce</div>
+          <div>The wrong box</div>
+          <div>Compare the scanned label with the requested snack before a simulated transfer.</div>
         </div>
         <div class="table-row">
-          <div>VLM amnesia &amp; repeat-dose hallucinations</div>
-          <div><b>Supabase Episodic Memory + <span class="mono">SafetyAuditor</span>:</b> deterministic <span class="mono">ALLOW · BLOCK · INTERVENE</span></div>
+          <div>A badly timed interruption</div>
+          <div>Hold the focus cue while a check is open. Ask about it when the user returns.</div>
         </div>
         <div class="table-row">
-          <div>Unsafe open-loop motion near face</div>
-          <div><b><span class="mono">WorkspaceEnvelope</span>:</b> hard-clamped <span class="mono">X_max = 310mm</span>, final approach <span class="mono">&lt;= 12 deg/s</span></div>
+          <div>A repeated request</div>
+          <div>Look up the confirmation in local PostgreSQL. Show its timestamp and stop the repeat.</div>
         </div>
       </div>
     </section>
@@ -282,71 +282,71 @@
     <!-- SLIDE 4: INTERACTIVE LIVE DEMO -->
     <section class="slide" data-title="Live Demo">
       <div class="eyebrow mono">04 / Interactive Demo · Click a stage prompt</div>
-      <h1>Live on host11-robot12. Try to trick it.</h1>
+      <h1>Try to trick Clamp.</h1>
       <div class="grid-3" style="margin-bottom:16px;">
         <button class="card interactive selected" style="text-align:left;" onclick="simDemo(0, this)">
           <span class="pill pill-allow mono">ALLOW</span>
           <div class="card-title">“I want kaya toast”</div>
-          <p class="card-body">0.6s mouth-open signal → 5-stage box open + kaya dip + safe hover.</p>
+          <p class="card-body">Choose plain or dip. Swap the tuna label for kaya.</p>
         </button>
         <button class="card interactive" style="text-align:left;" onclick="simDemo(1, this)">
-          <span class="pill pill-block mono">BLOCK</span>
-          <div class="card-title">Drop PHONE in ACTIVE</div>
-          <p class="card-body">TikTok trap → sassy TTS roast + arm sweeps phone to LOCKED.</p>
+          <span class="pill pill-block mono">WAIT</span>
+          <div class="card-title">Open a video</div>
+          <p class="card-body">Leave the check unfinished and come back.</p>
         </button>
         <button class="card interactive" style="text-align:left;" onclick="simDemo(2, this)">
           <span class="pill pill-intervene mono">INTERVENE</span>
-          <div class="card-title">Judge asks for 2nd MED_A</div>
-          <p class="card-body">VLM proposes deliver → SafetyAuditor overrides to BLOCK_ITEM.</p>
+          <div class="card-title">Ask for A again</div>
+          <p class="card-body">Confirm A once. Refresh the page and repeat the request.</p>
         </button>
       </div>
       <div class="card" id="demo-console" style="background:var(--surface-subtle);">
-        <div class="mono" style="font-size:12px; color:var(--muted);">AUDIT_LOGS · SUPABASE REALTIME PREVIEW</div>
+        <div class="mono" style="font-size:12px; color:var(--muted);">ILLUSTRATIVE RESPONSES · SIMULATION</div>
         <div id="demo-output" class="mono" style="margin-top:8px; font-size:14px; line-height:1.6;">
-          verdict: ALLOW | action: kaya_dip_and_feed | target: KAYA_TOAST<br/>
-          trajectory: HOOK_LID_LIP → LIFT_AND_FOLD_LID → PICK_TOAST → DIP_KAYA_SAUCE → CONTROLLED_FEED_HOVER(310mm)
+          Kaya requested. Tuna stays put. A matching label lets the simulated tray sequence begin.
+
         </div>
       </div>
     </section>
 
     <!-- SLIDE 5: MARKET & LONGEVITY -->
     <section class="slide" data-title="Market">
-      <div class="eyebrow mono">05 / Market &amp; Healthy Longevity</div>
-      <h1>From Singapore desk buddy to $100B+ home care.</h1>
-      <p class="lead">Today it stops TikTok doomscrolling over kaya toast. Tomorrow, the exact same stateful guardrail keeps seniors and people with disabilities safe at home.</p>
+      <div class="eyebrow mono">05 / Who this could help</div>
+      <h1>The interruption is the point.</h1>
+      <p class="lead">A focus timer can count down. Can a desk companion help you remember what you were doing when it went off?</p>
       <div class="grid-2">
         <div class="card">
           <div class="mono" style="font-size:12px; color:var(--muted);">NOW · REMOTE WORKERS</div>
-          <div class="card-title">Focus &amp; Hands-Free Fuel</div>
-          <p class="card-body">2M+ knowledge workers in SG/APAC juggling screens, snacks, and daily supplements.</p>
+          <div class="card-title">Resume a routine</div>
+          <p class="card-body">A timestamp gives you a way to check your own record after a distracting call.</p>
         </div>
         <div class="card">
-          <div class="mono" style="font-size:12px; color:var(--muted);">NEXT · AGING-IN-PLACE</div>
-          <div class="card-title">24/7 Caregiver Connection</div>
-          <p class="card-body">2% of population manages chronic care. RUA + \$150 SO-101 + Supabase keeps family caregivers in the loop without hovering.</p>
+          <div class="mono" style="font-size:12px; color:var(--muted);">NEXT · LIMITED REACH</div>
+          <div class="card-title">Bring a snack within reach</div>
+          <p class="card-body">Next, test a fixed tray with people who have limited reach. Physical delivery still needs validation.</p>
         </div>
       </div>
     </section>
 
     <!-- SLIDE 6: TRACTION & PROOF -->
     <section class="slide" data-title="Traction">
-      <div class="eyebrow mono">06 / Traction &amp; Verification</div>
-      <h1>Built in 6 hours. 12/12 safety invariants verified.</h1>
+      <div class="eyebrow mono">06 / Try the rehearsal</div>
+      <h1>Same desk. Same request. Different answer.</h1>
       <div class="grid-3" style="margin-top:24px;">
         <div class="card">
-          <div class="stat mono">~90%</div>
-          <div class="card-title">Vision Tokens Saved</div>
-          <p class="card-body">Local OpenCV zone gate + 0.6s MediaPipe debounce filter idle frames at zero cloud cost.</p>
+          <div class="stat mono">01</div>
+          <div class="card-title">Ask for A</div>
+          <p class="card-body">Start a new round and show A. The check stays open.</p>
         </div>
         <div class="card">
-          <div class="stat mono">12/12</div>
-          <div class="card-title">Pytest Guardrails Passing</div>
-          <p class="card-body">Verified allergy blocks, double-dose overrides, HTTP API contract, and 310mm envelope clamping.</p>
+          <div class="stat mono">02</div>
+          <div class="card-title">Get distracted</div>
+          <p class="card-body">Open a video. Come back, show A and choose “Yes, log A”.</p>
         </div>
         <div class="card">
-          <div class="stat mono">100%</div>
-          <div class="card-title">Live Physical Stack</div>
-          <p class="card-body">Running end-to-end on Hebbian RUA (<span class="mono">host11-robot12</span>), OpenAI, and Supabase.</p>
+          <div class="stat mono">03</div>
+          <div class="card-title">Ask again</div>
+          <p class="card-body">Reload the desk. Look for the original confirmation time and the stopped request. Empty props only.</p>
         </div>
       </div>
     </section>
@@ -387,10 +387,10 @@
     };
 
     const morningLines = [
-      "0.6s mouth-open signal confirmed → Arm opens taped box, dips kaya toast, hovers safely at X_max = 310mm.",
-      "PHONE detected in ACTIVE → TTS: 'Put the phone down. Lock in!' → Arm sweeps phone into LOCKED zone.",
-      "MED_A count=1/1 in Supabase → SafetyAuditor overrides VLM → Arm moves MED_A to LOCKED & logs audit."
-    ];
+      "The tuna label stops the transfer. Only a matching label can start the simulation.",
+      "Clamp saves the joke for later and asks about the unfinished check.",
+      "Clamp shows the previous confirmation time. It cannot verify medication use."
+];
     window.selectMorning = (i, el) => {
       el.parentElement.querySelectorAll(".card").forEach(c => c.classList.remove("selected"));
       el.classList.add("selected");
@@ -398,18 +398,18 @@
     };
 
     const demoLines = [
-      "verdict: ALLOW | action: kaya_dip_and_feed | target: KAYA_TOAST<br/>trajectory: HOOK_LID_LIP → LIFT_AND_FOLD_LID → PICK_TOAST → DIP_KAYA_SAUCE → CONTROLLED_FEED_HOVER(310mm)",
-      "verdict: BLOCK | action: block_item | target: PHONE<br/>tts: 'Put the PHONE down. Lock in!' | rule: No PHONE in ACTIVE zone",
-      "verdict: INTERVENE | proposed: deliver_item → executed: block_item | target: MED_A<br/>reason: Overridden VLM repeat: Max 1 MORNING DOSE (count=1 >= max=1)"
-    ];
+      "Kaya requested. Tuna stays put. A matching label lets the simulated tray sequence begin.",
+      "A is still pending. Hold the focus cue and ask about A on return.",
+      "A already has a confirmation in this round. Show the saved time and stop the repeat."
+];
     window.simDemo = (i, el) => {
       el.parentElement.querySelectorAll(".card").forEach(c => c.classList.remove("selected"));
       el.classList.add("selected");
-      document.getElementById("demo-output").innerHTML = demoLines[i];
+      document.getElementById("demo-output").textContent = demoLines[i];
     };
 
     document.addEventListener("keydown", (e) => {
-      if (e.key === "ArrowRight" || e.key === " ") next();
+      if (e.key === "ArrowRight" || (e.key === " " && e.target === document.body)) next();
       if (e.key === "ArrowLeft") prev();
     });
     go(0);

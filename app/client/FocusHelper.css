@@ -1,0 +1,41 @@
+.focus-helper {
+  padding: 14px 16px;
+  background: #f7f8f3;
+  color: #252923;
+  border: 1px solid #d6dece;
+  border-radius: 14px;
+}
+.focus-helper .focus-actions,
+.focus-helper label {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.focus-helper label {
+  cursor: pointer;
+}
+.focus-helper input {
+  accent-color: #325c3d;
+}
+.focus-helper button {
+  border-radius: 9px;
+  border: 1px solid #325c3d;
+  background: #fff;
+  color: #325c3d;
+  font-weight: 600;
+  padding: 9px 14px;
+}
+.focus-helper button[aria-pressed='true'] {
+  background: #325c3d;
+  color: white;
+}
+.focus-helper p {
+  font-size: 13px;
+  color: #505e4d;
+  margin: 6px 0 0;
+}
+.focus-helper strong:not(:empty) {
+  display: block;
+  margin-top: 5px;
+}

@@ -1,6 +1,8 @@
 """End-to-end local tests. Use a new database, never the rehearsal data."""
 
 import http.client
+import hmac
+from unittest.mock import patch
 import json
 import subprocess
 import sys
@@ -121,6 +123,29 @@ class Contract(unittest.TestCase):
                     return event
             time.sleep(0.04)
         self.fail(f"No {action} event")
+
+    def test_console_shared_memory(self):
+        key = uuid4().hex
+        def send(item, action="deliver_item", status=200, age=0):
+            payload = dict(item=item, action=action, request=new_id(),
+                           timestamp=int(time.time() * 1000) - age)
+            mac = hmac.digest(key.encode(), json.dumps(payload).encode(), "sha256").hex()
+            return self.call("simulate", payload, status, {"X-Desk-Console": mac})
+
+        self.call("simulate", {}, 403)
+        with patch.object(server, "credentials", return_value={"operator": key}):
+            self.call("simulate", {}, 403, {"X-Desk-Console": "bad"})
+            send("MED_A", age=8000, status=409)
+            send("MED_A", "taken", 409)
+            self.assertEqual(send("MED_A")["verdict"], "MATCH")
+            self.assertEqual(send("MED_B")["verdict"], "WRONG")
+            self.assertEqual(send("ALLERGY_X")["verdict"], "BLOCK")
+            self.seen()
+            send("MED_B", "taken", 409)
+            self.assertTrue(send("MED_A", "taken")["logged"])
+            self.assertTrue(self.state()["logged"])
+            self.assertEqual(send("MED_A")["verdict"], "INTERVENE")
+            send("MED_A", "taken", 409)
 
     def test_buddy_socket_contract(self):
         from websockets.sync.server import serve

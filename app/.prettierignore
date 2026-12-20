@@ -1,0 +1,6 @@
+dist/
+LICENSE
+node_modules/
+package-lock.json
+public/mediapipe/
+THIRD_PARTY_NOTICES.md
