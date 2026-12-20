@@ -40,7 +40,9 @@ GitHub link. Finals 18:00 (3 min pitch + 2 min Q&A). Video recording starts by ~
 | Browser: video to gpt-live, MediaPipe, latency HUD | felix (agent BROWSER) | felix/desk-buddy | done, needs browser test | contract §2 |
 | Persona prompt + pre-rendered barks (TTS) | felix (agent PERSONA) | felix/desk-buddy | done | contract §3, §4 |
 | Latency research (OpenAI Live, RUA, network) | felix (agent RESEARCH) | — | done | findings → DECISIONS.md |
-| Gesture tuning on the real cloud arm | unclaimed | | todo | needs a human at the arm |
+| Gesture tuning on the real cloud arm | felix | felix/desk-buddy | done 12:36 (35% speed, pan -48°) | table_slap off; Pi dropouts re-disable arm |
+| HELP mode: voice → RUA agent tasks, Mabel safety gate, reminders | felix (agents ROBOT/DIRECTOR/PERSONA) | felix/desk-buddy | in progress | contract §6 |
+| DéjàUndo safety + memory (auditor :8080) | mabel | mabel/med-safety-arm | in progress | Clamp calls /api/simulate for meds |
 | Demo script + 1-min video + posts | unclaimed | | todo | start by 15:30 |
 | Pitch deck / 3-min pitch | unclaimed | | todo | |
 

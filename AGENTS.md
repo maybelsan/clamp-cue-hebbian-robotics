@@ -2,6 +2,10 @@
 
 Desk-companion robot on an SO-101 arm, controlled through Hebbian RUA.
 
+## Start here
+
+**`docs/HOW-IT-WORKS.md`** = the one current description: architecture, how to start the demo, known issues. Interfaces: `docs/CONTRACT.md`. History: `docs/team/DECISIONS.md`.
+
 ## Team coordination — read first
 
 We are a team of 4; each person runs their own agents (Codex, Claude Code, Cursor, ...).
