@@ -8,10 +8,12 @@ export type FastCmd =
 export const FASTPATH_ON = process.env.BUDDY_FASTPATH !== '0';
 const STEP = 30;
 const NAMES = ['clamp', 'buddy', 'robot', 'arm'];
-const VERB = /\b(move|go|nudge|push|shift|slide|lean|bring|come|reach|raise|lift|lower|turn|tilt|bit|little|more)\b/;
+const VERB =
+  /\b(move|go|nudge|push|shift|slide|lean|bring|come|reach|raise|lift|lower|turn|tilt|bit|little|more)\b/;
 const AMOUNT = /\b(a bit|a little|abit|little bit|slightly|more|again)\b/;
 const BIG = /\b(a lot|far|all the way)\b/;
-const FILLER = /\b(please|pls|lah|leh|lor|can|could|you|just|now|the|to|a|bit|little|clamp|buddy|robot|arm|hey|ok|okay)\b/g;
+const FILLER =
+  /\b(please|pls|lah|leh|lor|can|could|you|just|now|the|to|a|bit|little|clamp|buddy|robot|arm|hey|ok|okay)\b/g;
 // phrases that look like commands but are not
 const NEG =
   /\b(what'?s up|wassup|what up|all right|alright|right now|right away|that'?s right|you'?re right|right\?|(i|we|he|she|they|i'?ve|had|just|already) left|pick me up|pick (him|her) up|later|back to (work|bed|sleep|school)|going home|go(ing)? to (work|bed)|(stop|don'?t|do not|not|never)\b(\s+\w+){0,2}\s+(left|right|up|down|forward|back|away|closer))\b/;
@@ -22,7 +24,11 @@ export const STOP_RE = /\b(stop|berhenti|freeze|cancel|enough|halt|tahan|jangan|
 // "box A/B/X" -> MED_A / MED_B / ALLERGY_X; also recovers the code from the instruction text.
 export function medItem(item: unknown, instruction = ''): string {
   const norm = (v: string) => {
-    const x = v.trim().toUpperCase().replace(/[\s-]+/g, '_').slice(0, 40);
+    const x = v
+      .trim()
+      .toUpperCase()
+      .replace(/[\s-]+/g, '_')
+      .slice(0, 40);
     const m = /^(?:BOX|MED)_?([ABX])$/.exec(x);
     return m ? (m[1] === 'X' ? 'ALLERGY_X' : `MED_${m[1]}`) : x;
   };
@@ -47,8 +53,10 @@ export function parse(raw: string, last?: { dx: number; dy: number; dz: number }
   const gated = VERB.test(t) || short;
   const amt = BIG.test(t) ? 50 : STEP;
 
-  if (/\b(wave|wave hello|say hi)\b/.test(t)) out.push({ kind: 'gesture', key: 'g:wave', label: 'wave', name: 'wave' });
-  if (/\b(nod|say yes)\b/.test(t)) out.push({ kind: 'gesture', key: 'g:nod_yes', label: 'nod', name: 'nod_yes' });
+  if (/\b(wave|wave hello|say hi)\b/.test(t))
+    out.push({ kind: 'gesture', key: 'g:wave', label: 'wave', name: 'wave' });
+  if (/\b(nod|say yes)\b/.test(t))
+    out.push({ kind: 'gesture', key: 'g:nod_yes', label: 'nod', name: 'nod_yes' });
 
   const homey = /\b(go home|come home|go back|come back)\b/.test(t) && !AMOUNT.test(t);
   if (homey) out.push({ kind: 'home', key: 'home', label: 'go home' });
@@ -68,13 +76,20 @@ export function parse(raw: string, last?: { dx: number; dy: number; dz: number }
   }
   const grab = /\b(grab|grip|pinch|close (it|that|claw|gripper|hand|grip)|pick (it|that|this) up)\b/.test(t);
   const rel = /\b(let go|release|open (it|claw|gripper|hand|grip|up)|drop (it|that|this))\b/.test(t);
-  if (grab) out.push({ kind: 'nudge', key: 'grip:close', label: 'grip close', dx: 0, dy: 0, dz: 0, grip: 'close' });
-  else if (rel) out.push({ kind: 'nudge', key: 'grip:open', label: 'grip open', dx: 0, dy: 0, dz: 0, grip: 'open' });
+  if (grab)
+    out.push({ kind: 'nudge', key: 'grip:close', label: 'grip close', dx: 0, dy: 0, dz: 0, grip: 'close' });
+  else if (rel)
+    out.push({ kind: 'nudge', key: 'grip:open', label: 'grip open', dx: 0, dy: 0, dz: 0, grip: 'open' });
   return out;
 }
 
 // ---- fast-path action ledger, shared with tools.ts for de-dupe
-interface Rec { kind: string; sig: string; t: number; used: boolean }
+interface Rec {
+  kind: string;
+  sig: string;
+  t: number;
+  used: boolean;
+}
 let rec: Rec | undefined;
 let lastArmAt = 0;
 const sgn = (n: number) => (n > 0 ? 1 : n < 0 ? -1 : 0);
@@ -84,7 +99,9 @@ export function recordFast(kind: string, sig: string) {
   rec = { kind, sig, t: Date.now(), used: false };
   lastArmAt = Date.now();
 }
-export function markArm() { lastArmAt = Date.now(); }
+export function markArm() {
+  lastArmAt = Date.now();
+}
 export const recentArm = (ms = 30000) => Date.now() - lastArmAt < ms;
 // True (once) if an equivalent fast-path action ran within 4 s.
 export function consumeDup(kind: string, sig: string): boolean {

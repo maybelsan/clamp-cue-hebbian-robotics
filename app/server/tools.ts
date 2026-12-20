@@ -10,7 +10,8 @@ import { logEvent } from './sessionLog.ts';
 const MABEL = new URL(process.env.MABEL_URL || 'http://127.0.0.1:8080');
 const TASK_WAIT_MS = Number(process.env.BUDDY_TASK_WAIT_MS) || 300; // longer tasks finish in the background
 let currentTask = '';
-const WAIT = 'Already doing it; tell the user one short line and wait. Do not call robot_task again until told it finished.';
+const WAIT =
+  'Already doing it; tell the user one short line and wait. Do not call robot_task again until told it finished.';
 const epoch = () => performance.timeOrigin + performance.now();
 
 const GESTURE_NAMES = [
@@ -315,7 +316,11 @@ export async function executeTool(
     } else if (name === 'nudge' || name === 'go_home') {
       fp.markArm();
       if (director.taskRunning)
-        result = { ok: false, reason: 'The arm is busy with a task; say stop first.', note: WAIT.replace('robot_task', 'nudge or gesture') };
+        result = {
+          ok: false,
+          reason: 'The arm is busy with a task; say stop first.',
+          note: WAIT.replace('robot_task', 'nudge or gesture'),
+        };
       else if (name === 'go_home') result = await robot.home();
       else {
         const n = (k: string) => {
@@ -345,7 +350,11 @@ export async function executeTool(
       const g = String(args.name || '');
       if (!GESTURE_NAMES.includes(g)) result = { ok: false, reason: `Unknown gesture ${g.slice(0, 30)}.` };
       else if (director.taskRunning)
-        result = { ok: false, reason: 'The arm is busy with a task; say stop first.', note: WAIT.replace('robot_task', 'nudge or gesture') };
+        result = {
+          ok: false,
+          reason: 'The arm is busy with a task; say stop first.',
+          note: WAIT.replace('robot_task', 'nudge or gesture'),
+        };
       else {
         const r = await robot.gesture(g);
         result = {

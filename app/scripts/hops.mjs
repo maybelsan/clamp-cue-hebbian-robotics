@@ -7,9 +7,15 @@ const f = join(dirname(fileURLToPath(import.meta.url)), '..', '.cache', 'session
 const g = new Map();
 for (const l of readFileSync(f, 'utf8').split('\n')) {
   if (!l) continue;
-  let r; try { r = JSON.parse(l); } catch { continue; }
+  let r;
+  try {
+    r = JSON.parse(l);
+  } catch {
+    continue;
+  }
   if (r.kind !== 'hop') continue;
-  for (const k of r.tool ? [r.hop, `${r.hop} [${r.tool}]`] : [r.hop]) (g.get(k) ?? g.set(k, []).get(k)).push(r.ms);
+  for (const k of r.tool ? [r.hop, `${r.hop} [${r.tool}]`] : [r.hop])
+    (g.get(k) ?? g.set(k, []).get(k)).push(r.ms);
 }
 const q = (a, p) => a[Math.min(a.length - 1, Math.floor(p * a.length))];
 for (const [k, v] of [...g].sort()) {
