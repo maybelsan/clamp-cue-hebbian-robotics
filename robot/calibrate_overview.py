@@ -191,6 +191,92 @@ def fit(work: Path):
     print("wrote", OUT)
 
 
+# ---- collect through a running robot service (/nudge + /home), camera + state read-only from RUA ----
+def user_az_points(pan_offset_deg: float, ax: float = 38.8, radii=(160.0, 230.0), offsets=(-30.0, 0.0, 30.0)):
+    """Points around the user direction. Cartesian azimuth about the pan axis = -pan joint (sim + real arm)."""
+    az0 = -pan_offset_deg
+    pts = []
+    for r in radii:
+        for a in offsets:
+            t = math.radians(az0 + a)
+            pts.append([round(ax + r * math.cos(t), 1), round(r * math.sin(t), 1)])
+    return pts
+
+
+async def collect_service(args):
+    import http.client
+
+    svc = http.client.HTTPConnection("127.0.0.1", args.port, timeout=10)
+
+    def post(path, body):
+        svc.request("POST", path, body=json.dumps(body), headers={"Content-Type": "application/json"})
+        r = svc.getresponse()
+        return r.status, json.loads(r.read() or b"{}")
+
+    def get(path):
+        svc.request("GET", path)
+        return json.loads(svc.getresponse().read() or b"{}")
+
+    work = Path(args.workdir or tempfile.mkdtemp(prefix="overview-calib-"))
+    work.mkdir(parents=True, exist_ok=True)
+    if args.target == "cloud":
+        tok = json.load(open(os.path.expanduser("~/.config/rua/cloud-session.json")))["access_token"]
+        client = RuaClient(CLOUD_URL, robot=CLOUD_ROBOT, bearer_token=tok)  # read-only: state + camera only
+    else:
+        client = RuaClient(SIM_URL)
+    pts = json.loads(args.points)
+    z = args.z_mm
+    # The service converts user deltas u -> base d = R(-pan_offset) . (ux, -uy) (fixed 14:10; the earlier
+    # build used R(+pan_offset)). Invert that here.
+    a = math.radians(-args.service_pan_offset if args.service_convention == "new" else args.service_pan_offset)
+    rows = []
+
+    async def tool_mm(c):
+        await asyncio.sleep(0.15)
+        st = (await c.state()).arms[0]
+        return [v * 1000 for v in st.tool.position]
+
+    async def wait_nudge(run_id, timeout=8.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            last = get("/nudge")
+            if last.get("run_id") == run_id and last.get("outcome"):
+                return last["outcome"]
+            await asyncio.sleep(0.15)
+        return "timeout"
+
+    async with client as c:
+        code, out = post("/home", {})
+        print("home", code, out.get("accepted_ms"))
+        await asyncio.sleep(4.0)
+        (work / "home.jpg").write_bytes((await c.camera_jpeg(args.camera)).jpeg)
+        for i, (tx, ty) in enumerate(pts):
+            outcome = None
+            for step in range(6):
+                p = await tool_mm(c)
+                d = [tx - p[0], ty - p[1], z - p[2]]
+                if math.hypot(d[0], d[1]) < 8 and abs(d[2]) < 12:
+                    break
+                fx = d[0] * math.cos(-a) - d[1] * math.sin(-a)
+                fy = d[0] * math.sin(-a) + d[1] * math.cos(-a)
+                u = [max(-50, min(50, fx)), max(-50, min(50, -fy)), max(-50, min(50, d[2]))]
+                code, out = post("/nudge", {"dx_mm": u[0], "dy_mm": u[1], "dz_mm": u[2]})
+                if code != 200:
+                    print(f"p{i}: nudge refused {code} {out}")
+                    break
+                outcome = await wait_nudge(out["run_id"])
+            await asyncio.sleep(0.5)
+            meas = [round(v, 1) for v in await tool_mm(c)]
+            img = work / f"p{i}.jpg"
+            img.write_bytes((await c.camera_jpeg(args.camera)).jpeg)
+            draw_px_grid(img, work / f"p{i}_grid.jpg")
+            rows.append({"i": i, "target_mm": [tx, ty, z], "measured_mm": meas, "outcome": outcome, "image": img.name, "px": None})
+            print(f"p{i} target {[tx, ty, z]} measured {meas} last nudge {outcome}")
+            (work / "points.json").write_text(json.dumps({"camera": args.camera, "z_mm": z, "points": rows}, indent=1))
+        post("/home", {})
+    print("workdir", work)
+
+
 def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -204,6 +290,15 @@ def main():
     c.add_argument("--pan-offset", type=float, default=float(os.environ.get("GESTURE_PAN_OFFSET_DEG", "0")))
     c.add_argument("--points", default=None, help='JSON list of [x_mm, y_mm]; default 2x3 grid around the user direction')
     c.add_argument("--workdir", default=None)
+    cs = sub.add_parser("collect-service", help="move via a running robot service's /nudge (read-only RUA client)")
+    cs.add_argument("--target", choices=["sim", "cloud"], default="sim")
+    cs.add_argument("--port", type=int, default=8797)
+    cs.add_argument("--camera", default=None)
+    cs.add_argument("--z-mm", type=float, default=50.0)
+    cs.add_argument("--service-pan-offset", type=float, default=0.0, help="GESTURE_PAN_OFFSET_DEG of that service")
+    cs.add_argument("--service-convention", choices=["new", "old"], default="new", help="old = :8799 builds before the 14:10 sign fix")
+    cs.add_argument("--points", required=True)
+    cs.add_argument("--workdir", default=None)
     for name in ("auto", "fit"):
         s = sub.add_parser(name)
         s.add_argument("workdir")
@@ -211,6 +306,9 @@ def main():
     if args.cmd == "collect":
         args.camera = args.camera or ("overview" if args.target == "cloud" else "sim_overview")
         asyncio.run(collect(args))
+    elif args.cmd == "collect-service":
+        args.camera = args.camera or ("overview" if args.target == "cloud" else "sim_overview")
+        asyncio.run(collect_service(args))
     elif args.cmd == "auto":
         auto(Path(args.workdir))
     else:

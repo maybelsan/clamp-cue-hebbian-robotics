@@ -419,8 +419,10 @@ class Robot:
         if NUDGE_FRAME == "user":
             # User frame: +dx toward the user, +dy the user's left, +dz up. The arm's "forward" faces the
             # user after GESTURE_PAN_OFFSET_DEG, and the user's left is the arm's right.
+            # Measured on sim AND the real arm: Cartesian azimuth about the pan axis = -(pan joint), so the
+            # gesture "forward" (pan joint = PAN_OFFSET) points at azimuth -PAN_OFFSET (+48 deg on the real arm).
             fx, fy = u[0], -u[1]
-            a_ = math.radians(PAN_OFFSET)
+            a_ = math.radians(-PAN_OFFSET)
             d = [fx * math.cos(a_) - fy * math.sin(a_), fx * math.sin(a_) + fy * math.cos(a_), u[2]]
         else:  # base frame: +x forward from the base, +y the arm's left
             d = u

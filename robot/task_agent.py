@@ -56,9 +56,11 @@ def handoff_xyz(pan_offset_deg: float) -> list[float]:
     raw = os.environ.get("TASK_HANDOFF_XYZ")
     if raw:
         return [float(v) for v in raw.split(",")]
-    r, z = 0.22, 0.05
-    a = math.radians(pan_offset_deg)  # the user sits along the gesture "forward" direction
-    return [round(r * math.cos(a), 3), round(r * math.sin(a), 3), z]
+    r, z = 0.20, 0.05
+    # The user sits along the gesture "forward" direction. Cartesian azimuth about the pan axis (38.8 mm in
+    # front of the base origin) = -(pan joint), measured on sim and the real arm.
+    a = math.radians(-pan_offset_deg)
+    return [round(0.0388 + r * math.cos(a), 3), round(r * math.sin(a), 3), z]
 
 
 def safety_prompt(handoff: list[float], pan_offset_deg: float) -> str:
@@ -79,7 +81,7 @@ def safety_prompt(handoff: list[float], pan_offset_deg: float) -> str:
         "(left/centre/right wrist-camera views), then pick_and_place. Use run_job only for tasks that are not "
         "pick-and-place. If a grasp visibly missed, call pick_and_place once more with a corrected position. "
         f"5) To hand something to the person, put it at the HANDOFF spot {handoff} m (base frame, +X forward, +Y left, +Z up; "
-        f"the person sits about {pan_offset_deg:.0f} degrees of pan from +X). "
+        f"the person sits at about {-pan_offset_deg:.0f} degrees azimuth from +X; positive = toward +Y). "
         "ONLY HARD RULE: never aim the gripper at a person's face or body and never push into a person. "
         "Finish as soon as the task is done, with one short sentence a person can hear."
     )
