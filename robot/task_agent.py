@@ -6,6 +6,7 @@ fail-fast arm check. Imported lazily by service.py so gestures never depend on i
 """
 
 import asyncio
+import base64
 import json
 import math
 import os
@@ -87,8 +88,89 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # robot/fiducials.py needs OpenCV, which the RUA env lacks: run it in its own uv env (pre-warmed by service.py).
 FIDUCIAL_CMD = ["uv", "run", "--no-project", "--with", "opencv-contrib-python-headless", "--with", "numpy", "python"]
 LOCATE_MIN_CONF = float(os.environ.get("TASK_LOCATE_MIN_CONF", "0.5"))
-OBJECTS = ("box_a", "snack")
-ITEM_OBJECT = {"MED_A": "box_a", "BOX_A": "box_a", "SNACK": "snack"}
+OBJECTS = ("box_a", "snack", "cup")
+ITEM_OBJECT = {"MED_A": "box_a", "BOX_A": "box_a", "SNACK": "snack", "CUP": "cup"}
+# Marked props for the top-down view: box_a/snack ArUco on top, the cup's AprilTag 16h5 id 12 on its side.
+TOPDOWN_PROPS = os.environ.get("TOPDOWN_PROPS", "box_a,snack,cup=APRILTAG_16h5:12/side")
+TOPDOWN = os.environ.get("TASK_TOPDOWN", "yes") == "yes"
+
+
+async def topdown_view(jpeg: bytes, spots: dict, heights: dict | None = None) -> dict:
+    """Overview JPEG -> robot/topdown.py (OpenCV env): per-frame table homography, marked props, rectified view."""
+    t = time.perf_counter()
+    cmd = [*FIDUCIAL_CMD, os.path.join(HERE, "topdown.py"), "--spots",
+           json.dumps({n: {"xyz_mm": v["xyz_mm"]} for n, v in spots.items()}), "--props", TOPDOWN_PROPS]
+    for k, v in (heights or {}).items():
+        cmd += ["--height", f"{k}={v}"]
+    try:
+        proc = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                                                    stderr=asyncio.subprocess.PIPE)
+        try:
+            out, err = await asyncio.wait_for(proc.communicate(jpeg), 20.0)
+        except TimeoutError:
+            proc.kill()
+            return {"ok": False, "error": "top-down view timed out", "ms": round((time.perf_counter() - t) * 1000)}
+        res = json.loads(out.decode() or "{}")
+        if not res:
+            res = {"ok": False, "error": err.decode()[-200:]}
+    except Exception as e:
+        res = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:160]}"}
+    res["ms"] = round((time.perf_counter() - t) * 1000)
+    return res
+
+
+async def rectify_messages(robot, messages: list, spots: dict, steps: list | None = None) -> list:
+    """Swap the overview image in model input for the rectified top-down view (+ how to point in it)."""
+    cam = robot.overview_camera
+    for m in messages:
+        content = m.get("content") if isinstance(m, dict) else None
+        if not isinstance(content, list):
+            continue
+        i = 0
+        while i < len(content):
+            item = content[i]
+            if item.get("type") == "input_text" and str(item.get("text", "")).strip() == f"Camera: {cam}" and i + 1 < len(content):
+                img = content[i + 1]
+                url = img.get("image_url", "") if img.get("type") == "input_image" else ""
+                if url.startswith("data:image/jpeg;base64,"):
+                    td = await topdown_view(base64.b64decode(url.split(",", 1)[1]), spots)
+                    if steps is not None:
+                        steps.append({"tool": "topdown", "ok": td.get("ok"), "ms": td.get("ms"),
+                                      "objects": {k: v.get("xyz_mm") for k, v in (td.get("objects") or {}).items()},
+                                      "warnings": td.get("warnings") or td.get("error")})
+                    if td.get("rect_jpeg_b64"):
+                        td["_t"] = time.time()
+                        robot.topdown = td
+                        r = td["rect"]
+                        img["image_url"] = "data:image/jpeg;base64," + td.pop("rect_jpeg_b64")
+                        found = ", ".join(f"{k} at ({v['xyz_mm'][0]:.0f}, {v['xyz_mm'][1]:.0f}) mm" for k, v in (td.get("objects") or {}).items())
+                        item["text"] = (
+                            f"Camera: {cam} RECTIFIED TOP-DOWN TABLE VIEW, {r['ppm']:g} px per mm. UP = +X (away from the "
+                            f"arm base), LEFT = +Y; white grid every 50 mm labelled x.. / y.. in robot mm. Point at things "
+                            f"with [col, row] pixels in THIS image. Marked props found: {found or 'none'}."
+                            + ("" if td.get("ok") else f" (low-confidence fit: {td.get('warnings')})")
+                        )
+                    else:
+                        item["text"] = f"Camera: {cam} (raw frame; top-down view unavailable: {td.get('warnings') or td.get('error')})"
+                i += 2
+                continue
+            i += 1
+    return messages
+
+
+def rect_to_mm(rect: dict, col: float, row: float) -> list[float]:
+    """Pixel in the rectified view -> table mm (same map as fiducials.rect_px_to_mm)."""
+    return [rect["x_range"][1] - row / rect["ppm"], rect["y_range"][1] - col / rect["ppm"]]
+
+
+def lift_xy(p0: list[float], cam: dict | None, height_mm: float) -> list[float]:
+    """The view is a TABLE-plane map: a pixel on an object's top face (height h) maps to where its camera ray hits
+    the table. Walk that ray back up to height h (needs the camera centre from the homography)."""
+    if not cam or not cam.get("C_mm") or not height_mm or cam["C_mm"][2] <= height_mm:
+        return list(p0)
+    cx, cy, cz = cam["C_mm"]
+    u = 1 - height_mm / cz
+    return [cx + u * (p0[0] - cx), cy + u * (p0[1] - cy)]
 
 
 def has_corner_spots(spots: dict) -> bool:
@@ -102,19 +184,8 @@ async def locate_object(client, camera: str | None, spots: dict, obj: str, heigh
     t = time.perf_counter()
     try:
         jpeg = (await client.camera_jpeg(camera)).jpeg
-        cmd = [*FIDUCIAL_CMD, os.path.join(HERE, "fiducials.py"), "--image", "-", "--spots",
-               json.dumps({n: {"xyz_mm": v["xyz_mm"]} for n, v in spots.items()}), "--quiet",
-               "--height", f"{obj}={height_mm or 40}"]
-        proc = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                                                    stderr=asyncio.subprocess.PIPE)
-        try:
-            out, err = await asyncio.wait_for(proc.communicate(jpeg), 20.0)
-        except TimeoutError:
-            proc.kill()
-            return {"ok": False, "error": "fiducials timed out", "ms": round((time.perf_counter() - t) * 1000)}
-        res = json.loads(out.decode() or "{}")
-        res.pop("annotated_jpeg", None)
-        res.pop("debug_jpeg", None)
+        res = await topdown_view(jpeg, spots, {obj: height_mm} if height_mm else None)
+        res.pop("rect_jpeg_b64", None)
         res["ms"] = round((time.perf_counter() - t) * 1000)
         return res
     except Exception as e:
@@ -168,7 +239,16 @@ def handoff_xyz(pan_offset_deg: float) -> list[float]:
     return [round(0.0388 + r * math.cos(a), 3), round(r * math.sin(a), 3), z]
 
 
-def safety_prompt(handoff: list[float], pan_offset_deg: float, spots: dict | None = None) -> str:
+TOPDOWN_FAST_PATH = (
+    "FAST PATH (top-down view): the overview image is a RECTIFIED, METRIC TOP-DOWN view of the table (grid in robot "
+    "mm). For ANY object, call pick_and_place ONCE with pick_rect_px=[col, row] at the centre of the object's TOP face, "
+    "object_height_mm (your best guess), and place_rect_px=[col, row] where it should go (where the user points or "
+    "says), or place_spot='HANDOFF' to hand it to the person. Use pick_object (exact) ONLY for a prop the view text "
+    "lists under 'Marked props found'; otherwise point. Use pick_spot='PICK' only if the object is not visible. Then finish. "
+)
+
+
+def safety_prompt(handoff: list[float], pan_offset_deg: float, spots: dict | None = None, topdown: bool = False) -> str:
     # Operator decision 13:05 SGT: the workspace is clear and supervised; be decisive, not cautious.
     return (
         "You are Clamp, a desk-companion SO-101 arm helping a person at their desk (cups, bottles, boxes, small light items). "
@@ -180,7 +260,9 @@ def safety_prompt(handoff: list[float], pan_offset_deg: float, spots: dict | Non
         "lift, move over the target, descend, open, lift away) instead of one small move per turn. Stay well inside the "
         "arm's reach (about 0.10-0.25 m from the base, 0.03-0.20 m high) so moves are not limited. "
         + (
-            "FAST PATH: the object sits on the taped PICK spot. Do NOT estimate positions from the images (the camera "
+            TOPDOWN_FAST_PATH
+            if topdown
+            else "FAST PATH: the object sits on the taped PICK spot. Do NOT estimate positions from the images (the camera "
             "is a handheld desk camera, not calibrated). Call pick_and_place ONCE with pick_spot='PICK' and "
             "place_spot='HANDOFF' (or the spots the user names), then finish. Use run_job only for tasks that are not "
             "pick-and-place. "
@@ -227,6 +309,10 @@ SKILLS = [
                              "description": "Instead of place_mm: the drop spot in OVERVIEW image pixels."},
                 "object_height_mm": {"type": "number", "description": "Object height, used with *_px/*_spot (grasp at half height)."},
                 "pick_spot": {"type": "string", "description": "Instead of pick_mm: a taught spot name, e.g. PICK."},
+                "pick_rect_px": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
+                                 "description": "Instead of pick_mm: [col, row] in the TOP-DOWN view at the centre of the object's TOP face. Give object_height_mm."},
+                "place_rect_px": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
+                                  "description": "Instead of place_mm: [col, row] in the TOP-DOWN view where the object should go (e.g. where the user points)."},
                 "pick_object": {"type": "string", "enum": list(OBJECTS),
                                 "description": "Instead of pick_mm/pick_spot: a marked prop; its position is measured from "
                                 "the table fiducials (falls back to the PICK spot if it can't be seen)."},
@@ -283,6 +369,7 @@ class CappedTools(AgentRobotTools):
     pan_offset_deg: float = 0.0
     survey_camera: str | None = None
     overview_camera: str | None = None
+    topdown: dict | None = None  # last rectified view: {rect, camera, objects, ...}
     _locate_note: str | None = None
 
     @property
@@ -304,8 +391,17 @@ class CappedTools(AgentRobotTools):
         self._locate_note = None
         if a.get("pick_object") in OBJECTS:
             obj = a["pick_object"]
-            loc = await locate_object(self.server, self.overview_camera, spots, obj, a.get("object_height_mm"))
-            o = (loc.get("objects") or {}).get(obj)
+            td = self.topdown
+            if td is not None and time.time() - td.get("_t", 0) < 30:
+                # The model just saw this frame: use its detections (no second snapshot). Not found there means
+                # the model should point at the object instead of us guessing the PICK spot.
+                o = (td.get("objects") or {}).get(obj)
+                loc = {"ok": td.get("ok"), "objects": td.get("objects") or {}, "ms": 0, "warnings": td.get("warnings")}
+                if not (o and o.get("confidence", 0) >= LOCATE_MIN_CONF):
+                    raise ValueError(f"{obj}'s marker is not visible in the top-down view; point at the object with pick_rect_px instead")
+            else:
+                loc = await locate_object(self.server, self.overview_camera, spots, obj, a.get("object_height_mm"))
+                o = (loc.get("objects") or {}).get(obj)
             if self.steps is not None:
                 self.steps.append({"tool": "locate", "object": obj, "ok": loc.get("ok"), "found": o, "ms": loc.get("ms"),
                                    "warnings": loc.get("warnings") or loc.get("error") or loc.get("skipped")})
@@ -323,6 +419,15 @@ class CappedTools(AgentRobotTools):
             zg = max(15.0, pick_spot["xyz_mm"][2])  # PICK taught at grasp height: use it
 
         def target(mm_key, px_key):
+            rect_key = mm_key.replace("_mm", "_rect_px")
+            if a.get(rect_key) is not None:
+                td = self.topdown
+                if not td or not td.get("rect"):
+                    raise ValueError(f"{rect_key} needs the top-down view (C1..C4 fiducials visible); none this turn")
+                p0 = rect_to_mm(td["rect"], *a[rect_key][:2])
+                if mm_key == "pick_mm":  # the model pointed at the object's top face: undo the height parallax
+                    p0 = lift_xy(p0, td.get("camera"), float(a.get("object_height_mm") or 40.0))
+                return [p0[0], p0[1], zg]
             spot_key = mm_key.replace("_mm", "_spot")
             if a.get(spot_key):
                 sp = spots.get(str(a[spot_key]).upper())
@@ -457,7 +562,7 @@ class CappedTools(AgentRobotTools):
                     try:
                         job, note = await self._plan_pick_and_place(c)
                     except Exception as e:
-                        job, note = None, (str(e) if "too close" in str(e) else f"pick_and_place arguments invalid: {e}")
+                        job, note = None, (str(e) if ("too close" in str(e) or "point at" in str(e)) else f"pick_and_place arguments invalid: {e}")
                     if job is None:
                         results.append(RobotToolResult(c, note, is_error=True, data=note))
                         continue
@@ -586,6 +691,7 @@ async def _run_task(client, arm: str, cameras: list[str], instruction: str, *, p
         robot.survey_camera = next((c for c in cameras if "wrist" in c), None)  # sweeping only helps an arm camera
         robot.overview_camera = next((c for c in cameras if "wrist" not in c), None)
         spots = load_spots(pan_offset_deg)
+        topdown_on = TOPDOWN and robot.overview_camera is not None and has_corner_spots(spots)
 
         direct = direct_route(instruction, spots, item) if DIRECT_SPOTS else None
         if direct is not None:  # hero path: taught spots, no vision, no model turn
@@ -630,7 +736,7 @@ async def _run_task(client, arm: str, cameras: list[str], instruction: str, *, p
         steps.append({"tool": "setup", "ms": round((time.perf_counter() - t_pre) * 1000)})
         prefetch: asyncio.Task | None = None
         instructions = (
-            safety_prompt(handoff, pan_offset_deg, spots)
+            safety_prompt(handoff, pan_offset_deg, spots, topdown=topdown_on)
             + " Pose targets are in the server world frame (mm in tool arguments). The loop supplies arm state and camera "
             "images after every action batch. Call finish alone to report the outcome. "
             + (
@@ -653,7 +759,10 @@ async def _run_task(client, arm: str, cameras: list[str], instruction: str, *, p
                 turns += 1
                 if revisions is None or await robot.observation_is_stale(revisions):
                     obs = await tools.observe(wait_for_recovery=False)
-                    om.overlay_messages(cal, [obs.message])
+                    if topdown_on:
+                        await rectify_messages(robot, [obs.message], spots, steps)
+                    else:
+                        om.overlay_messages(cal, [obs.message])
                     pending.append(obs.message)
                     revisions = obs.revisions
                 if turns == 1 and PREFETCH and robot.survey_camera is not None:  # survey pose only helps a wrist cam
@@ -688,7 +797,7 @@ async def _run_task(client, arm: str, cameras: list[str], instruction: str, *, p
                     revisions = {**(revisions or {}), arm: st.revision}
                 turn = await tools.execute(response, expected_revisions=revisions, include_model_output=False)
                 prev_id = response.id
-                pending = om.overlay_messages(cal, list(turn.messages))
+                pending = (await rectify_messages(robot, list(turn.messages), spots, steps)) if topdown_on else om.overlay_messages(cal, list(turn.messages))
                 text_out = response.output_text or text_out
                 if robot.finish is not None:
                     finish = robot.finish
