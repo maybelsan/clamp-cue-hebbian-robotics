@@ -597,6 +597,7 @@ export class Director {
     logEvent('nudge', { note, instruction });
   }
   private lastUserSpeech: number | undefined;
+  private lastAudioAt: number | undefined;
   private dcPending = new Map<string, { t0: number; type: string; content: string }>();
   // Browser ack for a forwarded data-channel event; ok:false -> resend on the sideband.
   onLiveSent(eventId: string, ok: boolean) {
@@ -637,7 +638,8 @@ export class Director {
   onLiveEvent(value: Record<string, unknown>) {
     const type = value.type;
     if (type === 'session.input_transcript.delta') {
-      this.lastUserSpeech = epoch();
+      // Late transcript deltas during/just after a reply must not re-arm the turn timer.
+      if (this.lastAudioAt === undefined || epoch() - this.lastAudioAt > 3000) this.lastUserSpeech = epoch();
       // Voice safety net: "stop" while a task runs stops the arm without waiting for the model.
       if (
         this.taskRunning &&
@@ -645,13 +647,16 @@ export class Director {
         /\b(stop|berhenti|freeze|cancel|enough)\b/i.test(value.delta)
       )
         void this.stopRobot('voice_keyword');
-    } else if (type === 'session.output_audio.delta' && this.lastUserSpeech !== undefined) {
-      const gap = epoch() - this.lastUserSpeech;
-      this.lastUserSpeech = undefined;
-      if (gap < 15000) {
-        this.latency('turn_gap', gap);
-        logEvent('turn_gap', { ms: Math.round(gap) });
+    } else if (type === 'session.output_audio.delta') {
+      if (this.lastUserSpeech !== undefined) {
+        const gap = epoch() - this.lastUserSpeech;
+        this.lastUserSpeech = undefined;
+        if (gap < 15000) {
+          this.latency('turn_gap', gap);
+          logEvent('turn_gap', { ms: Math.round(gap) });
+        }
       }
+      this.lastAudioAt = epoch();
     }
     if (type === 'session.output_audio.delta') {
       if (this.audioSince !== undefined) {

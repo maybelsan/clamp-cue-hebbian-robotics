@@ -355,7 +355,9 @@ export class LiveSession {
       result: null,
       status: 'running',
     });
+    const toolT0 = Date.now();
     return executeTool(name, args).then(({ arguments: parsed, result }) => {
+      director.latency(`tool_call_ms:${name}`, Date.now() - toolT0);
       const ok = record(result).ok !== false;
       this.emit({
         type: 'tool',
