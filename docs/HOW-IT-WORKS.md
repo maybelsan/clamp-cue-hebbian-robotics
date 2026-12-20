@@ -1,6 +1,6 @@
-> For the combined submission, use [Gatekeep desk mode](../README.md#open-gatekeep). The hardware configuration below is a separate operator workflow.
+> For the combined submission, use [Clamp Cue desk mode](../README.md#open-clamp-cue). The hardware configuration below is a separate operator workflow.
 
-# Clamp — how it works (current, 2026-12-20 14:45 SGT)
+# Clamp Cue — how it works (current, 2026-12-20 14:45 SGT)
 
 Clamp is a desk-companion robot: an SO-101 arm that watches you work, roasts you in Singlish when you
 slack off, and does what you ask by voice (water, medication props, general tasks). One personality,
@@ -34,7 +34,7 @@ flowchart LR
   DIR -- bark id --> BARK
   DIR -- 'roast now' sideband --> LIVE
   FP -- nudge/gesture/stop --> ROB
-  TOOLS -- meds first --> GATE[Mabel's DéjàUndo :8080]
+  TOOLS -- meds first --> GATE[Prop safety checker on port 8080]
   TOOLS --> ROB[Robot service :8799<br/>precompiled gestures · /nudge receding horizon · /home<br/>task agent: gpt-6.1-terra + pick_and_place + look_survey]
   ROB --> RUA[RUA Cloud SIN] --> PI[Shared Pi] --> ARM[SO-101 host11-robot2-arm1]
   RUA -. cameras .-> CAMS["host10_arm12_wrist (OTHER team's arm!)<br/>overview 1280×720 (shows our table)"]

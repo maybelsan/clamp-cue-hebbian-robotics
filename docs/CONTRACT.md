@@ -112,7 +112,7 @@ Flow: user speaks → gpt-live-1.2 (Responses delegation, backend `gpt-6.1-terra
 executed by the app server (DIRECTOR):
 - `robot_task({instruction: string, item?: string})` → if `item` matches MED_*/ALLERGY_X: first
   `POST http://127.0.0.1:8080/api/simulate {"item": item, "action": "deliver_item"}` (Mabel's
-  DéjàUndo auditor). If verdict ≠ ALLOW → return `{ok:false, verdict, reason, roast_line}`, NO motion.
+  prop safety auditor). If verdict ≠ ALLOW → return `{ok:false, verdict, reason, roast_line}`, NO motion.
   If Mabel's server is down → refuse medication tasks (fail closed). Otherwise → robot service
   `POST /task {"instruction": "...", "t0": <ms>}` → `{ok, summary, run_ms, steps}`.
 - `log_taken({item})` → Mabel `POST /api/simulate {"item", "action": "taken"}`.
