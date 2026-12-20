@@ -2,29 +2,34 @@
 
 ![Clamp Cue — Pick up where you left off.](docs/images/clamp-cue.svg)
 
-**Clamp Cue is the platform for Clamp, our SO-101 desk robot.** When a call interrupts a task, Clamp can remind you what you confirmed and what’s still open.
+**Clamp Cue is the productivity platform. Clamp is the Singlish-speaking robot on your desk.**
 
-We designed Clamp Cue with remote workers, people with disabilities and people in high-pressure roles such as investment banking in mind. You can type a request or use voice. For people with limited reach, the simulation shows how an arm could bring a lightweight container to a nearby tray.
+You open YouTube for a two-minute break. Twenty minutes later, your next call is starting, your kaya toast is out of reach, and you can’t remember whether you finished your morning medication check.
+
+We built Clamp Cue to help you get those minutes back. Clamp can give you a friendly nudge, remember where you left off and, in simulation, bring a snack within reach.
 
 Built for the Hebbian Robotics × OpenAI Physical AI Hackathon in Singapore.
 
 [Play Clamp’s 20-second stare-down](https://clamp.johntan.blog/) · [Open Clamp Cue](#open-clamp-cue) · [Pitch deck](slides/index.html) · [Run the one-minute demo](integration/README.md) · [Explore the architecture](docs/HOW-IT-WORKS.md) · [Set up the SO-101](robot/README.md)
 
-## “Did I finish that, or did I just pick up the box?”
+## A workday with Clamp
 
-You pick up box A. A video distracts you. Five minutes later, the box is back in the same spot. A camera can see the label. What evidence does the robot have that you finished the check?
+| What happens at your desk | How Clamp responds | Try it |
+| --- | --- | --- |
+| **Doomscrolling.** “I was only going to watch one video.” | A sustained distraction can trigger a Singlish reminder and a gesture from the SO-101. | [Live setup](docs/HOW-IT-WORKS.md) or **Focus for 25 min → Open a video** in rehearsal |
+| **Medication reminder.** “Remind me about A in five minutes.” | Clamp Cue schedules a reminder. If you show B when A is on the plan, it flags the mismatch. | **Ask Clamp → Remind me in 1 min → Show B** with empty props |
+| **An interrupted check.** “Did I already log A?” | Clamp Cue distinguishes seeing a box from confirming a check. A repeat request brings back the time you confirmed it. | **Show A → Yes, log A → reload → Ask for A** |
+| **Lunch during a call.** “My hands are full. Can you bring my kaya toast?” | The simulator rejects the tuna label, opens the kaya box lid, lifts the mock toast, optionally dips it and places it on a nearby tray. | **Snack demo → Dry dip → Show tuna first → Swap to kaya and serve** |
 
-In Clamp Cue’s simulation, **only your confirmation counts**. Ask twice and watch the decision change.
+### When should a robot interrupt?
 
-| What you do | How Clamp responds |
-| --- | --- |
-| Ask for A at the start of a round | Recognizes A as the scheduled prop. |
-| Show A, then open a video | Holds the usual focus cue and asks about the unfinished check when you return. |
-| Show B instead | Flags the mismatch and leaves A unconfirmed. |
-| Show A again, choose **Yes, log A**, then reload | Remembers the time you confirmed the check. |
-| Ask for A again | Cites the earlier confirmation and stops the repeat request. |
+Try the same distraction twice. In the rehearsal, show A and open a video before confirming. Clamp saves the joke for later. When you return, it asks about the unfinished check. Confirm A, wait at least eight seconds after the last sighting, then open a video again during focus time. Now the focus cue can play.
 
-The interesting decision is **when to interrupt**. The same distraction can wait while you finish a check, then earn a playful focus cue once you’re done.
+**What the laptop sees.** In the live setup, the macOS helper can recognise foreground apps and tab titles such as YouTube or Reddit. The webcam supplies cues such as looking down. Optional screen sharing gives the OpenAI agent visual context. These are clues, and a work video can look like a distraction. The desk rehearsal uses simulated signals by default.
+
+**What a medication check means.** A, B and X are fictional props. A is scheduled, B is off plan and X is restricted. Only your confirmation records a completed check. Clamp Cue cannot identify real pills, verify ingestion or recommend a dose.
+
+**What’s within reach.** We designed the tray scenario for people with limited reach, remote workers and people in high-pressure jobs such as investment banking. The [simulation](integration/lid.py) uses a fixed box, an ideal grasp and a dry dip. Picking up food and bringing it directly to someone’s mouth is a future assistive-feeding goal. This prototype stops at the tray.
 
 **For visitors** — Open [clamp.johntan.blog](https://clamp.johntan.blog/) and choose **Quick play** to try the virtual arm without a camera.
 
@@ -57,7 +62,7 @@ For the slides, open `slides/index.html` locally and use the arrow keys. The int
 
 ## Try the simulation
 
-In **Desk rehearsal**, choose **New round**, then **Ask for A** and **Focus for 25 min**. Use **Show A** and **Open a video** to stage the interruption. Wait about five seconds for the return cue. Finish the sequence above and check **Shared memory**.
+In **Desk rehearsal**, choose **New round**, then **Ask for A** and **Focus for 25 min**. Use **Show A** and **Open a video** to stage the interruption. Wait about five seconds for the return cue. Show B, then show A again and choose **Yes, log A**. Reload, ask for A again and check **Shared memory**.
 
 The first run needs network access to fetch dependencies and the SO-101 model. The local rehearsal uses PostgreSQL and simulated inputs. It needs no robot, webcam, microphone or cloud keys. The Python package retains the original memory prototype name, `deja_undo`.
 
@@ -89,3 +94,11 @@ bash integration/check.sh
 The suite uses a disposable database. It exercises repeated requests, interruptions, reminders, restart recovery, label mismatches and simulated tray delivery. The optional speech test requires the [local voice model](integration/README.md).
 
 [Controller tests](robot/README.md#operator-sign-in) · [Service contracts](docs/CONTRACT.md) · [Timing notes](docs/LATENCY.md)
+
+## Meet the team
+
+Four entrepreneurial students exploring Singapore’s tech and startup scene brought together robotics, computer vision, conversational AI and product design to build Clamp Cue and Clamp.
+
+[Felix](https://www.linkedin.com/in/felixisaac/) · [Michael](https://www.linkedin.com/in/michael-chew-wei-tai/) · [Mabel](https://www.linkedin.com/in/maybelsan/) · [John](https://www.linkedin.com/in/jjy-tan/)
+
+We built SO-101 gesture controls with Hebbian RUA, connected camera cues to OpenAI voice responses, added memory and task checks, and created a [browser challenge](https://clamp.johntan.blog/) anyone can try.
