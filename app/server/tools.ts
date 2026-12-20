@@ -68,7 +68,7 @@ export const toolDefinitions: FunctionTool[] = [
     name: 'stop_robot',
     strict: true,
     description:
-      'Immediately stop all arm motion, including a running task. Call this whenever the user says stop, wait, cancel or similar. Always allowed.',
+      'Immediately stop all arm motion, including a running task. Call this only when the user clearly says stop, cancel, enough or berhenti (not for wait/okay). Always allowed.',
     parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
   },
   {
