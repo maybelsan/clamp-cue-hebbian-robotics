@@ -1,0 +1,21 @@
+[project]
+name = "deja-undo"
+version = "0.1.0"
+description = "DéjàUndo: Episodic Spatial Memory & Mistake-Preventing Guardian Arm using Hebbian RUA, OpenAI, and Supabase"
+readme = "README.md"
+authors = [
+    { name = "Mabel Chai", email = "YOUR_ID+maybelsan@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "hebbian-rua[openai]>=0.3.0",
+    "python-dotenv>=1.2.4",
+    "supabase>=2.34.3",
+]
+
+[project.scripts]
+deja-undo = "deja_undo:main"
+
+[build-system]
+requires = ["uv_build>=0.13.15,<0.14.0"]
+build-backend = "uv_build"
