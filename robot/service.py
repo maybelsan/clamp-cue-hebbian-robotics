@@ -104,6 +104,8 @@ class Robot:
         self.last: dict = {}
         self.history: list[dict] = []
         self.sources: dict[str, Job] = {}  # compilation id -> source, to recompile if evicted
+        self.task: asyncio.Task | None = None  # HELP mode agent task (one at a time)
+        self.task_status: dict = {"state": "idle"}
 
     async def start(self):
         if TARGET == "cloud":
@@ -265,10 +267,10 @@ class Robot:
             cell, self.look_pending = self.look_pending, None
             if cell is None or cell == self.look_cell or cell not in self.look_compiled:
                 continue
-            if self.run_kind == "gesture":
+            if self.run_kind in ("gesture", "task"):
                 continue  # ignored while a gesture runs
             async with self.lock:
-                if self.run_kind == "gesture":
+                if self.run_kind in ("gesture", "task"):
                     continue
                 try:
                     rid = await self._submit(self.look_compiled[cell], "look")
@@ -285,9 +287,51 @@ class Robot:
             if self.run_id == rid:
                 self.run_id, self.run_kind = None, None
 
+    async def run_task(self, instruction: str, t0: float | None) -> tuple[int, dict]:
+        """HELP mode: one RUA agent task at a time; returns when it ends (or /stop cancels it)."""
+        if self.task is not None and not self.task.done():
+            return 409, {"ok": False, "error": "a task is already running", "task": self.task_status}
+        import task_agent  # lazy: gestures never depend on the agent stack
+
+        t_recv = now_ms()
+        self.gen += 1
+        async with self.lock:  # take the arm from any gesture/look
+            if self.run_id:
+                try:
+                    await self.client.cancel_job_run(self.run_id)
+                except Exception:
+                    pass
+            self.run_id, self.run_kind, self.look_cell = None, "task", None
+        cameras = [c for c in os.environ.get("TASK_CAMERAS", "").split(",") if c] or (
+            ["host10_arm12_wrist"] if TARGET == "cloud" else ["sim_overview", "sim_wrist"]
+        )
+        self.task_status = {"state": "running", "instruction": instruction, "t_recv": t_recv, "t0": t0}
+        self.task = asyncio.create_task(
+            task_agent.run_task(self.client, ARM, cameras, instruction, pan_offset_deg=PAN_OFFSET, allow_enable=(TARGET == "sim"))
+        )
+        try:
+            result = await self.task
+        except asyncio.CancelledError:
+            result = {"ok": False, "outcome": "cancelled", "summary": "stopped by /stop", "run_ms": round(now_ms() - t_recv), "steps": []}
+        except Exception as e:
+            log.exception("task failed")
+            result = {"ok": False, "outcome": "error", "summary": f"{type(e).__name__}: {str(e)[:300]}", "run_ms": round(now_ms() - t_recv), "steps": []}
+        finally:
+            if self.run_kind == "task":
+                self.run_kind = None
+        self.task_status = {"state": "done", "instruction": instruction, "t_recv": t_recv, "t0": t0, **result}
+        log.info("task %r -> ok=%s %s ms: %s", instruction[:60], result.get("ok"), result.get("run_ms"), str(result.get("summary"))[:120])
+        return 200, result
+
     async def stop(self) -> dict:
         t = now_ms()
         self.gen += 1
+        if self.task is not None and not self.task.done():
+            self.task.cancel()  # agent_task cancels the task's RUA jobs on CancelledError
+            try:
+                await asyncio.wait_for(asyncio.shield(self.task), 3.0)
+            except BaseException:
+                pass
         async with self.lock:
             if self.run_id:
                 try:
@@ -385,7 +429,7 @@ def jpeg_response() -> bytes:
 
 def response(status: int, body: dict) -> bytes:
     data = json.dumps(body).encode()
-    reason = {200: "OK", 400: "Bad Request", 404: "Not Found", 500: "Internal Server Error", 503: "Service Unavailable"}[status]
+    reason = {200: "OK", 400: "Bad Request", 404: "Not Found", 500: "Internal Server Error", 409: "Conflict", 503: "Service Unavailable"}[status]
     head = (
         f"HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {len(data)}\r\n"
         "Connection: keep-alive\r\nAccess-Control-Allow-Origin: *\r\n"
@@ -411,6 +455,16 @@ async def route(method: str, path: str, body: bytes) -> bytes:
     except ValueError:
         return response(400, {"ok": False, "error": "bad json"})
     try:
+        if method == "GET" and path == "/task":
+            return response(200, ROBOT.task_status)
+        if method == "POST" and path == "/task":
+            instruction = str(payload.get("instruction") or "").strip()
+            if not instruction:
+                return response(400, {"ok": False, "error": "instruction required"})
+            code, out = await ROBOT.run_task(instruction[:2000], payload.get("t0"))
+            return response(code, out)
+        if method == "POST" and path == "/gesture" and ROBOT.run_kind == "task":
+            return response(409, {"ok": False, "error": "a task is running; POST /stop first"})
         if method == "POST" and path == "/gesture":
             name = payload.get("name")
             if name not in ROBOT.compiled:
