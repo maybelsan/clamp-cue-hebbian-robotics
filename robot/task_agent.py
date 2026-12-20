@@ -82,6 +82,44 @@ def load_spots(pan_offset_deg: float = 0.0) -> dict[str, dict]:
     return spots
 
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+# robot/fiducials.py needs OpenCV, which the RUA env lacks: run it in its own uv env (pre-warmed by service.py).
+FIDUCIAL_CMD = ["uv", "run", "--no-project", "--with", "opencv-contrib-python-headless", "--with", "numpy", "python"]
+LOCATE_MIN_CONF = float(os.environ.get("TASK_LOCATE_MIN_CONF", "0.5"))
+OBJECTS = ("box_a", "snack")
+ITEM_OBJECT = {"MED_A": "box_a", "BOX_A": "box_a", "SNACK": "snack"}
+
+
+def has_corner_spots(spots: dict) -> bool:
+    return all(f"C{k}" in spots for k in (1, 2, 3, 4))
+
+
+async def locate_object(client, camera: str | None, spots: dict, obj: str, height_mm: float | None) -> dict:
+    """Overview frame -> fiducials.py -> {ok, objects:{obj:{xyz_mm, confidence}}, ...}. Never raises."""
+    if camera is None or not has_corner_spots(spots):
+        return {"ok": False, "skipped": "no C1..C4 spots or no overview camera"}
+    t = time.perf_counter()
+    try:
+        jpeg = (await client.camera_jpeg(camera)).jpeg
+        cmd = [*FIDUCIAL_CMD, os.path.join(HERE, "fiducials.py"), "--image", "-", "--spots",
+               json.dumps({n: {"xyz_mm": v["xyz_mm"]} for n, v in spots.items()}), "--quiet",
+               "--height", f"{obj}={height_mm or 40}"]
+        proc = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                                                    stderr=asyncio.subprocess.PIPE)
+        try:
+            out, err = await asyncio.wait_for(proc.communicate(jpeg), 20.0)
+        except TimeoutError:
+            proc.kill()
+            return {"ok": False, "error": "fiducials timed out", "ms": round((time.perf_counter() - t) * 1000)}
+        res = json.loads(out.decode() or "{}")
+        res.pop("annotated_jpeg", None)
+        res.pop("debug_jpeg", None)
+        res["ms"] = round((time.perf_counter() - t) * 1000)
+        return res
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:160]}", "ms": round((time.perf_counter() - t) * 1000)}
+
+
 def direct_route(instruction: str, spots: dict, item: str | None = None) -> dict | None:
     """Fixed demo routes for the PICK-spot prop, decided without a model turn."""
     if "PICK" not in spots:
@@ -91,17 +129,29 @@ def direct_route(instruction: str, spots: dict, item: str | None = None) -> dict
         return None
     if DIRECT_RETURN.search(instruction):
         return {"pick_spot": "HANDOFF", "place_spot": "PICK"}
-    return {"pick_spot": "PICK", "place_spot": "HANDOFF"}
+    route = {"pick_spot": "PICK", "place_spot": "HANDOFF"}
+    obj = ITEM_OBJECT.get(it) or ("snack" if re.search(r"\bsnack\b", instruction, re.I) else
+                                  "box_a" if re.search(r"\bbox\s*a\b", instruction, re.I) else None)
+    if obj and has_corner_spots(spots):
+        route["pick_object"] = obj  # located on the overview if possible, else PICK
+    return route
 
 
 def spots_prompt(spots: dict) -> str:
     if not spots:
         return ""
+    marked = (
+        "MARKED PROPS (box_a, snack) are measured from the table fiducials: for those call pick_and_place with "
+        "pick_object='box_a' or 'snack' (it falls back to the PICK spot if the prop can't be seen). "
+        if has_corner_spots(spots)
+        else ""
+    )
     listed = ", ".join(f"{n} at ({s['xyz_mm'][0]:.0f}, {s['xyz_mm'][1]:.0f}) mm" for n, s in sorted(spots.items()))
     return (
         f"TAUGHT TABLE SPOTS (base frame): {listed}. If the user means the prop on the PICK spot, call "
         "pick_and_place with pick_spot='PICK' (no need to locate it in the image); hand-overs go to "
         "place_spot='HANDOFF'; 'put it back' = pick_spot='HANDOFF', place_spot='PICK'. "
+        + marked
     )
 
 
@@ -176,6 +226,9 @@ SKILLS = [
                              "description": "Instead of place_mm: the drop spot in OVERVIEW image pixels."},
                 "object_height_mm": {"type": "number", "description": "Object height, used with *_px/*_spot (grasp at half height)."},
                 "pick_spot": {"type": "string", "description": "Instead of pick_mm: a taught spot name, e.g. PICK."},
+                "pick_object": {"type": "string", "enum": list(OBJECTS),
+                                "description": "Instead of pick_mm/pick_spot: a marked prop; its position is measured from "
+                                "the table fiducials (falls back to the PICK spot if it can't be seen)."},
                 "place_spot": {"type": "string", "description": "Instead of place_mm: a taught spot name, e.g. HANDOFF."},
                 "approach": {"type": "string", "enum": ["down"], "default": "down"},
                 "jaw_yaw_degrees": {"type": "number", "description": "Optional preferred jaw yaw; default 90."},
@@ -228,6 +281,8 @@ class CappedTools(AgentRobotTools):
     _pp_held: str | None = None
     pan_offset_deg: float = 0.0
     survey_camera: str | None = None
+    overview_camera: str | None = None
+    _locate_note: str | None = None
 
     @property
     def tools(self) -> list[RobotToolSpec]:
@@ -244,6 +299,24 @@ class CappedTools(AgentRobotTools):
         zg = max(15.0, float(a.get("object_height_mm") or 40.0) / 2)
 
         spots = load_spots(self.pan_offset_deg)
+        located = None
+        self._locate_note = None
+        if a.get("pick_object") in OBJECTS:
+            obj = a["pick_object"]
+            loc = await locate_object(self.server, self.overview_camera, spots, obj, a.get("object_height_mm"))
+            o = (loc.get("objects") or {}).get(obj)
+            if self.steps is not None:
+                self.steps.append({"tool": "locate", "object": obj, "ok": loc.get("ok"), "found": o, "ms": loc.get("ms"),
+                                   "warnings": loc.get("warnings") or loc.get("error") or loc.get("skipped")})
+            if loc.get("ok") and o and o.get("confidence", 0) >= LOCATE_MIN_CONF:
+                located = o["xyz_mm"]
+                a = {**a, "pick_mm": [located[0], located[1], max(15.0, located[2])]}
+                a.pop("pick_spot", None)
+            elif "PICK" in spots:
+                self._locate_note = f"{obj} not seen on the overview, ask the user to put it on PICK; used the PICK spot."
+                a = {**a, "pick_spot": "PICK"}
+            else:
+                raise ValueError(f"{obj} not seen on the overview and no PICK spot taught; ask the user to put it on PICK")
         pick_spot = spots.get(str(a.get("pick_spot") or "").upper())
         if a.get("object_height_mm") is None and pick_spot and pick_spot["xyz_mm"][2] <= 60:
             zg = max(15.0, pick_spot["xyz_mm"][2])  # PICK taught at grasp height: use it
@@ -262,7 +335,10 @@ class CappedTools(AgentRobotTools):
                 return [x, y, zg]
             return a[mm_key]
 
-        pick, c1 = clamp_mm(target("pick_mm", "pick_px"))
+        if located is not None:  # z from the fiducial (table + height/2), not the default grasp height
+            pick, c1 = clamp_mm(a["pick_mm"])
+        else:
+            pick, c1 = clamp_mm(target("pick_mm", "pick_px"))
         place, c2 = clamp_mm(target("place_mm", "place_px"))
         pref = a.get("jaw_yaw_degrees")
         yaws = ([float(pref)] if isinstance(pref, (int, float)) else []) + [y for y in YAWS if y != pref]
@@ -326,6 +402,8 @@ class CappedTools(AgentRobotTools):
             f"pick_and_place plan: pick {pick} place {place} mm, jaw yaw {yaw:.0f}, hover +{abs(hpz):.0f}/+{abs(hqz):.0f} mm"
             + (" (free-orientation hover)" if min(hpz, hqz) < 0 else "")
             + (" [targets clamped to reachable box]" if (c1 or c2) else "")
+            + (f" [{a.get('pick_object')} located by table fiducials at {[round(v) for v in located]} mm]" if located else "")
+            + (f" NOTE: {self._locate_note}" if self._locate_note else "")
         )
         job = RobotToolCall(call.call_id, "run_job", _cap_speed({"purpose": "pick and place", "steps": steps}))
         return job, note
@@ -493,6 +571,7 @@ async def _run_task(client, arm: str, cameras: list[str], instruction: str, *, p
         robot.steps = steps
         robot.pan_offset_deg = pan_offset_deg
         robot.survey_camera = next((c for c in cameras if "wrist" in c), None)  # sweeping only helps an arm camera
+        robot.overview_camera = next((c for c in cameras if "wrist" not in c), None)
         spots = load_spots(pan_offset_deg)
 
         direct = direct_route(instruction, spots, item) if DIRECT_SPOTS else None

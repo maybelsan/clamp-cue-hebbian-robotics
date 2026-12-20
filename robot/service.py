@@ -123,6 +123,19 @@ def save_spot(name: str, spot: dict) -> None:
     os.replace(tmp, SPOTS_FILE)
 
 
+async def prewarm_fiducials():
+    """Resolve the OpenCV uv env robot/fiducials.py runs in, so the first pick_object locate isn't a cold resolve."""
+    t = time.perf_counter()
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "uv", "run", "--no-project", "--with", "opencv-contrib-python-headless", "--with", "numpy", "python", "-c",
+            "import cv2, numpy; print(cv2.__version__)", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        out, err = await asyncio.wait_for(proc.communicate(), 300)
+        log.info("fiducials env warm (opencv %s) in %.1f s", out.decode().strip() or "?", time.perf_counter() - t)
+    except Exception as e:
+        log.warning("fiducials env pre-warm failed: %s", str(e)[:160])
+
+
 def cloud_token() -> str:
     path = os.path.expanduser("~/.config/rua/cloud-session.json")
     with open(path) as f:
@@ -216,6 +229,7 @@ class Robot:
         asyncio.create_task(self._look_loop())
         asyncio.create_task(self._keepalive())
         asyncio.create_task(self._arm_watch())
+        asyncio.create_task(prewarm_fiducials())
 
     async def _keepalive(self):
         """Every 20 s: one HTTP call keeps the pooled connection (TLS on cloud) warm, and the
