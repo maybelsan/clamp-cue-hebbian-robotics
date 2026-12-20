@@ -57,8 +57,12 @@ def openai_key() -> str:
 SPOTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "spots.json")
 # "pass me the box" & co. go straight to pick_and_place(PICK -> HANDOFF), no model turn.
 DIRECT_SPOTS = os.environ.get("TASK_DIRECT_SPOTS", "no") == "yes"
-DIRECT_FETCH = re.compile(r"\b(pass|hand|give|bring|fetch|get)\b.*\b(me|over|here|user|handoff)\b", re.I)
 DIRECT_RETURN = re.compile(r"\b(put|place|take|bring)\b.*\bback\b", re.I)
+# Only the prop that lives on the PICK spot takes the direct route (never a generic "box": the app fails closed
+# on that, and med boxes go through Mabel's auditor before /task). Item codes come from the app's robot_task.
+PICK_ITEMS = {i.strip().upper() for i in os.environ.get("TASK_PICK_ITEMS", "MED_A,SNACK").split(",") if i.strip()}
+PICK_WORDS = re.compile(r"\b(pick[ _-]?spot|snack)\b", re.I)
+TASK_TIMEOUT_S = float(os.environ.get("TASK_TIMEOUT_S", "90"))
 
 
 def load_spots(pan_offset_deg: float = 0.0) -> dict[str, dict]:
@@ -70,18 +74,21 @@ def load_spots(pan_offset_deg: float = 0.0) -> dict[str, dict]:
         spots = {}
     if "HANDOFF" not in spots:
         spots["HANDOFF"] = {"xyz_mm": [v * 1000.0 for v in handoff_xyz(pan_offset_deg)], "default": True}
+    if "PICK" not in spots and os.environ.get("TASK_PICK_XYZ"):  # metres, like TASK_HANDOFF_XYZ
+        spots["PICK"] = {"xyz_mm": [float(v) * 1000.0 for v in os.environ["TASK_PICK_XYZ"].split(",")], "env": True}
     return spots
 
 
-def direct_route(instruction: str, spots: dict) -> dict | None:
-    """Fixed demo routes between taught spots, decided without a model turn."""
+def direct_route(instruction: str, spots: dict, item: str | None = None) -> dict | None:
+    """Fixed demo routes for the PICK-spot prop, decided without a model turn."""
     if "PICK" not in spots:
+        return None
+    it = (item or "").strip().upper().replace(" ", "_")
+    if not (it in PICK_ITEMS or PICK_WORDS.search(instruction) or PICK_WORDS.search(it.replace("_", " "))):
         return None
     if DIRECT_RETURN.search(instruction):
         return {"pick_spot": "HANDOFF", "place_spot": "PICK"}
-    if DIRECT_FETCH.search(instruction):
-        return {"pick_spot": "PICK", "place_spot": "HANDOFF"}
-    return None
+    return {"pick_spot": "PICK", "place_spot": "HANDOFF"}
 
 
 def spots_prompt(spots: dict) -> str:
@@ -107,7 +114,7 @@ def handoff_xyz(pan_offset_deg: float) -> list[float]:
     return [round(0.0388 + r * math.cos(a), 3), round(r * math.sin(a), 3), z]
 
 
-def safety_prompt(handoff: list[float], pan_offset_deg: float) -> str:
+def safety_prompt(handoff: list[float], pan_offset_deg: float, spots: dict | None = None) -> str:
     # Operator decision 13:05 SGT: the workspace is clear and supervised; be decisive, not cautious.
     return (
         "You are Clamp, a desk-companion SO-101 arm helping a person at their desk (cups, bottles, boxes, small light items). "
@@ -118,12 +125,20 @@ def safety_prompt(handoff: list[float], pan_offset_deg: float) -> str:
         "came back 'limited'. Put MANY steps in ONE run_job (e.g. open gripper, move above the object, descend, close, "
         "lift, move over the target, descend, open, lift away) instead of one small move per turn. Stay well inside the "
         "arm's reach (about 0.10-0.25 m from the base, 0.03-0.20 m high) so moves are not limited. "
-        "FAST PATH, use it for ANY move/fetch/hand-over-an-object task: look at the images you already have (the arm "
-        "starts in a survey pose looking at the table), estimate the object's position in mm in the base frame, then call "
-        "pick_and_place ONCE (it does open, approach, descend, grasp, lift, carry, descend, release, lift in one job and "
-        "clamps targets to the reachable box). Then finish. Only if you cannot see the object, call look_survey once "
-        "(left/centre/right wrist-camera views), then pick_and_place. Use run_job only for tasks that are not "
-        "pick-and-place. If a grasp visibly missed, call pick_and_place once more with a corrected position. "
+        + (
+            "FAST PATH: the object sits on the taped PICK spot. Do NOT estimate positions from the images (the camera "
+            "is a handheld desk camera, not calibrated). Call pick_and_place ONCE with pick_spot='PICK' and "
+            "place_spot='HANDOFF' (or the spots the user names), then finish. Use run_job only for tasks that are not "
+            "pick-and-place. "
+            if spots and "PICK" in spots
+            else "FAST PATH, use it for ANY move/fetch/hand-over-an-object task: look at the images you already have (the arm "
+            "starts in a survey pose looking at the table), estimate the object's position in mm in the base frame, then call "
+            "pick_and_place ONCE (it does open, approach, descend, grasp, lift, carry, descend, release, lift in one job and "
+            "clamps targets to the reachable box). Then finish. Only if you cannot see the object, call look_survey once "
+            "(left/centre/right wrist-camera views), then pick_and_place. Use run_job only for tasks that are not "
+            "pick-and-place. If a grasp visibly missed, call pick_and_place once more with a corrected position. "
+        )
+        + 
         f"5) To hand something to the person, put it at the HANDOFF spot {handoff} m (base frame, +X forward, +Y left, +Z up; "
         f"the person sits at about {-pan_offset_deg:.0f} degrees azimuth from +X; positive = toward +Y). "
         "ONLY HARD RULE: never aim the gripper at a person's face or body and never push into a person. "
@@ -388,7 +403,22 @@ async def arm_ready(client, arm: str, allow_enable: bool) -> str | None:
     return None
 
 
-async def run_task(client, arm: str, cameras: list[str], instruction: str, *, pan_offset_deg: float, allow_enable: bool) -> dict:
+async def run_task(client, arm: str, cameras: list[str], instruction: str, *, pan_offset_deg: float, allow_enable: bool, item: str | None = None) -> dict:
+    """Whole task capped at TASK_TIMEOUT_S: on timeout the task's jobs are cancelled, the arm stops, ok:false."""
+    t = time.perf_counter()
+    try:
+        async with asyncio.timeout(TASK_TIMEOUT_S):
+            return await _run_task(client, arm, cameras, instruction, pan_offset_deg=pan_offset_deg, allow_enable=allow_enable, item=item)
+    except TimeoutError:
+        try:
+            await client.arm(arm).stop()
+        except Exception as e:
+            print(f"timeout stop failed: {e}", file=sys.stderr)
+        return {"ok": False, "outcome": "timeout", "summary": f"task timed out after {TASK_TIMEOUT_S:.0f} s; the arm stopped",
+                "run_ms": round((time.perf_counter() - t) * 1000), "steps": []}
+
+
+async def _run_task(client, arm: str, cameras: list[str], instruction: str, *, pan_offset_deg: float, allow_enable: bool, item: str | None = None) -> dict:
     """Run one agent task to completion. Raises CancelledError on /stop (jobs get cancelled)."""
     from openai import AsyncOpenAI
 
@@ -411,7 +441,7 @@ async def run_task(client, arm: str, cameras: list[str], instruction: str, *, pa
         robot.survey_camera = next((c for c in cameras if "wrist" in c), None)  # sweeping only helps an arm camera
         spots = load_spots(pan_offset_deg)
 
-        direct = direct_route(instruction, spots) if DIRECT_SPOTS else None
+        direct = direct_route(instruction, spots, item) if DIRECT_SPOTS else None
         if direct is not None:  # hero path: taught spots, no vision, no model turn
             res = (await robot.execute([RobotToolCall(f"direct-{uuid4().hex[:8]}", "pick_and_place", direct)]))[0]
             data = res.data if isinstance(res.data, dict) else {}
@@ -454,7 +484,7 @@ async def run_task(client, arm: str, cameras: list[str], instruction: str, *, pa
         steps.append({"tool": "setup", "ms": round((time.perf_counter() - t_pre) * 1000)})
         prefetch: asyncio.Task | None = None
         instructions = (
-            safety_prompt(handoff, pan_offset_deg)
+            safety_prompt(handoff, pan_offset_deg, spots)
             + " Pose targets are in the server world frame (mm in tool arguments). The loop supplies arm state and camera "
             "images after every action batch. Call finish alone to report the outcome. "
             + (
@@ -472,7 +502,7 @@ async def run_task(client, arm: str, cameras: list[str], instruction: str, *, pa
         prev_id = None
         revisions: Mapping[str, int] | None = None
         cache_key = f"clamp-task-{uuid4()}"
-        async with AsyncOpenAI(api_key=openai_key()) as oai:
+        async with AsyncOpenAI(api_key=openai_key(), timeout=25, max_retries=1) as oai:
             while turns < MAX_TURNS:
                 turns += 1
                 if revisions is None or await robot.observation_is_stale(revisions):
@@ -480,7 +510,7 @@ async def run_task(client, arm: str, cameras: list[str], instruction: str, *, pa
                     om.overlay_messages(cal, [obs.message])
                     pending.append(obs.message)
                     revisions = obs.revisions
-                if turns == 1 and PREFETCH:
+                if turns == 1 and PREFETCH and robot.survey_camera is not None:  # survey pose only helps a wrist cam
                     # Arm rests at the survey pose after gestures, so turn-1 images usually already show the
                     # table; the move only re-centres it and overlaps the first model call (no added latency).
                     prefetch = asyncio.create_task(prefetch_survey_pose())
@@ -501,7 +531,10 @@ async def run_task(client, arm: str, cameras: list[str], instruction: str, *, pa
                 steps.append({"tool": "model", "turn": turns, "ms": model_ms, "calls": [c.name for c in tools.tool_calls(response)]})
                 if prefetch is not None:
                     t_wait = time.perf_counter()
-                    await prefetch  # never run model tools while our own prefetch move holds the arm
+                    try:  # never run model tools while our own prefetch move holds the arm
+                        await asyncio.wait_for(prefetch, 8.0)
+                    except TimeoutError:
+                        steps.append({"tool": "prefetch_timeout", "ms": 8000})
                     prefetch = None
                     steps.append({"tool": "prefetch_wait_after_model", "ms": round((time.perf_counter() - t_wait) * 1000)})
                     # Our own move changed the arm; the targets the model chose are base-frame, not pose-relative.

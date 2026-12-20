@@ -222,7 +222,7 @@ async function robotTask(args: Record<string, unknown>) {
   }
   const t0 = epoch();
   const gen = director.helpBegin(instruction);
-  const run = robot.task(instruction, t0).then(
+  const run = robot.task(instruction, t0, undefined, item || undefined).then(
     (r) => {
       director.helpEnd(gen);
       logEvent('tool', { name: 'robot_task', phase: 'finished', instruction, ...r });

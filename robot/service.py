@@ -129,6 +129,10 @@ def cloud_token() -> str:
         return json.load(f)["access_token"]
 
 
+class Superseded(Exception):
+    """A newer command (or /stop) arrived while this one waited for the arm."""
+
+
 class Robot:
     def __init__(self):
         self.client: RuaClient | None = None
@@ -149,6 +153,7 @@ class Robot:
         self.arm_health: dict = {"mode": None, "fault": None, "online": False}
         self.controller_dropped = False
         self.task_status: dict = {"state": "idle"}
+        self.task_starting = False
         self.home_cid: str | None = None
         self.look_hold_until = 0.0
         self.last_nudge: dict = {}
@@ -295,9 +300,12 @@ class Robot:
     async def _submit(self, cid: str, purpose: str) -> str:
         """Cancel current run (if any) and submit compiled job. Returns run id."""
         c = self.client
+        g = self.gen
         await self._preempt()
         deadline = time.perf_counter() + 3.0
         while True:
+            if g != self.gen:  # a /stop or newer command arrived while we waited: never start stale motion
+                raise Superseded()
             try:
                 h = await c.start_compiled_job_execution(cid, purpose=purpose)
                 return h.id
@@ -314,16 +322,27 @@ class Robot:
                     continue
                 raise
 
+    def offline(self) -> str | None:
+        """Reason the arm can't move right now (controller drop, fault, disabled), else None."""
+        if self.arm_health.get("mode") is not None and not self.arm_health.get("online", True):
+            return f"arm offline ({self.arm_health.get('mode')}), say it is resting"
+        return None
+
     async def gesture(self, name: str, t0: float | None) -> dict:
         t_recv = now_ms()
+        if (why := self.offline()) is not None:
+            return {"ok": False, "name": name, "offline": True, "error": why}
         self.gen += 1
         my_gen = self.gen
         async with self.lock:
             if my_gen != self.gen:  # a newer gesture arrived while we waited: latest wins
-                return {"ok": False, "name": name, "superseded": True}
+                return {"ok": True, "name": name, "superseded": True, "note": "replaced by newer gesture"}
             baseline = await self._joints()
             t_submit = now_ms()
-            run_id = await self._submit(self.compiled[name], name)
+            try:
+                run_id = await self._submit(self.compiled[name], name)
+            except Superseded:
+                return {"ok": True, "name": name, "superseded": True, "note": "replaced by newer command"}
             t_acc = now_ms()
             self.run_id, self.run_kind = run_id, "gesture"
         rec = {
@@ -413,9 +432,12 @@ class Robot:
     async def _submit_source(self, job: Job, purpose: str) -> str:
         """Like _submit, for a one-off job compiled on submission (nudges)."""
         c = self.client
+        g = self.gen
         await self._preempt()
         deadline = time.perf_counter() + 3.0
         while True:
+            if g != self.gen:
+                raise Superseded()
             try:
                 return (await c.start_job_execution(job, purpose=purpose)).id
             except Exception as e:
@@ -431,7 +453,7 @@ class Robot:
         if self.run_kind == "task":
             return 409, {"ok": False, "error": "a task is running; POST /stop first"}
         if not self.arm_health.get("online", True) and self.arm_health.get("mode") is not None:
-            return 503, {"ok": False, "error": f"arm offline ({self.arm_health.get('mode')})"}
+            return 503, {"ok": False, "offline": True, "error": self.offline() or "arm offline"}
 
         def num(k, lim):
             v = float(a.get(k) or 0.0)
@@ -480,6 +502,7 @@ class Robot:
             action = JobMove(goal=goal, max_joint_speed=NUDGE_SPEED, gripper_opening=grip)
         elif grip is not None:
             action = JobGripper(gripper_opening=grip)
+            self.nudge_target = None  # grip-only: the next move chains from the measured pose
         else:
             return 400, {"ok": False, "error": "nothing to do: give dx_mm/dy_mm/dz_mm/yaw_deg or grip"}
         if moving:
@@ -494,7 +517,10 @@ class Robot:
         job = Job(steps=[JobStep(arms={ARM: action})])
         self.gen += 1
         async with self.lock:
-            run_id = await self._submit_source(job, "nudge")
+            try:
+                run_id = await self._submit_source(job, "nudge")
+            except Superseded:
+                return 200, {"ok": True, "superseded": True, "note": "replaced by newer command"}
             self.run_id, self.run_kind = run_id, "nudge"
         self.look_hold_until = time.time() + NUDGE_LOOK_HOLD_S
         prev = self.last_nudge.get("outcome")
@@ -589,19 +615,33 @@ class Robot:
             return 409, {"ok": False, "error": "a task is running; POST /stop first"}
         if self.home_cid is None:
             return 503, {"ok": False, "error": "home pose not compiled"}
+        if (why := self.offline()) is not None:
+            return 503, {"ok": False, "offline": True, "error": why}
         t = now_ms()
         self.gen += 1
         async with self.lock:
-            run_id = await self._submit(self.home_cid, "home")
+            try:
+                run_id = await self._submit(self.home_cid, "home")
+            except Superseded:
+                return 200, {"ok": True, "superseded": True, "note": "replaced by newer command"}
             self.run_id, self.run_kind = run_id, "gesture"
         asyncio.create_task(self._clear_when_done(run_id))
         self.look_hold_until = 0.0
         return 200, {"ok": True, "run_id": run_id, "accepted_ms": round(now_ms() - t, 1)}
 
-    async def run_task(self, instruction: str, t0: float | None) -> tuple[int, dict]:
+    async def run_task(self, instruction: str, t0: float | None, item: str | None = None) -> tuple[int, dict]:
         """HELP mode: one RUA agent task at a time; returns when it ends (or /stop cancels it)."""
-        if self.task is not None and not self.task.done():
+        if self.task_starting or (self.task is not None and not self.task.done()):
             return 409, {"ok": False, "error": "a task is already running", "task": self.task_status}
+        if (why := self.offline()) is not None:
+            return 503, {"ok": False, "offline": True, "summary": why, "steps": []}
+        self.task_starting = True  # set before the first await: a second /task can't slip in
+        try:
+            return await self._run_task(instruction, t0, item)
+        finally:
+            self.task_starting = False
+
+    async def _run_task(self, instruction: str, t0: float | None, item: str | None) -> tuple[int, dict]:
         import task_agent  # lazy: gestures never depend on the agent stack
 
         t_recv = now_ms()
@@ -615,7 +655,7 @@ class Robot:
         )
         self.task_status = {"state": "running", "instruction": instruction, "t_recv": t_recv, "t0": t0}
         self.task = asyncio.create_task(
-            task_agent.run_task(self.client, ARM, cameras, instruction, pan_offset_deg=PAN_OFFSET, allow_enable=(TARGET == "sim"))
+            task_agent.run_task(self.client, ARM, cameras, instruction, pan_offset_deg=PAN_OFFSET, allow_enable=(TARGET == "sim"), item=item)
         )
         try:
             result = await self.task
@@ -632,9 +672,18 @@ class Robot:
         return 200, result
 
     async def stop(self) -> dict:
+        """E-STOP. Brakes FIRST, without the submit lock (a gesture submit can hold it for seconds), then
+        tears down the task/live job, then re-brakes under the lock in case a submit was mid-flight."""
         t = now_ms()
-        self.gen += 1
-        await self._live_close()
+        self.gen += 1  # any submit waiting in _submit/_submit_source now aborts (Superseded)
+        c = self.client
+        prev = self.run_id
+        cancel = c.cancel_job_run(prev) if prev else asyncio.sleep(0)
+        r, _ = await asyncio.gather(c.arm(ARM).stop(), cancel, return_exceptions=True)
+        t_brake = now_ms() - t
+        m, self.live = self.live, None
+        if m is not None:
+            asyncio.create_task(m.finish())
         if self.task is not None and not self.task.done():
             self.task.cancel()  # agent_task cancels the task's RUA jobs on CancelledError
             try:
@@ -642,14 +691,15 @@ class Robot:
             except BaseException:
                 pass
         async with self.lock:
-            # Stop first, in parallel with the cancel: braking must not wait for a cancel round trip.
-            prev = self.run_id
-            cancel = self.client.cancel_job_run(prev) if prev else asyncio.sleep(0)
-            r, _ = await asyncio.gather(self.client.arm(ARM).stop(), cancel, return_exceptions=True)
-            if isinstance(r, BaseException):
-                raise r
+            late = self.run_id if self.run_id != prev else None
+            rr, _ = await asyncio.gather(
+                c.arm(ARM).stop(), c.cancel_job_run(late) if late else asyncio.sleep(0), return_exceptions=True
+            )
             self.run_id, self.run_kind, self.look_cell = None, None, None
-        return {"ok": True, "stop_ms": round(now_ms() - t, 2), "result": str(getattr(r, "outcome", ""))[:80]}
+        if isinstance(r, BaseException) and isinstance(rr, BaseException):
+            raise r
+        ok_r = rr if not isinstance(rr, BaseException) else r
+        return {"ok": True, "brake_ms": round(t_brake, 2), "stop_ms": round(now_ms() - t, 2), "result": str(getattr(ok_r, "outcome", ""))[:80]}
 
 
 ROBOT = Robot()
@@ -771,15 +821,17 @@ async def route(method: str, path: str, body: bytes) -> bytes:
             instruction = str(payload.get("instruction") or "").strip()
             if not instruction:
                 return response(400, {"ok": False, "error": "instruction required"})
-            code, out = await ROBOT.run_task(instruction[:2000], payload.get("t0"))
+            item = payload.get("item")
+            code, out = await ROBOT.run_task(instruction[:2000], payload.get("t0"), str(item)[:40] if item else None)
             return response(code, out)
-        if method == "POST" and path == "/gesture" and ROBOT.run_kind == "task":
+        if method == "POST" and path == "/gesture" and (ROBOT.run_kind == "task" or ROBOT.task_starting):
             return response(409, {"ok": False, "error": "a task is running; POST /stop first"})
         if method == "POST" and path == "/gesture":
             name = payload.get("name")
             if name not in ROBOT.compiled:
                 return response(400, {"ok": False, "error": f"unknown gesture {name!r}", "gestures": list(GESTURES)})
-            return response(200, await ROBOT.gesture(name, payload.get("t0")))
+            out = await ROBOT.gesture(name, payload.get("t0"))
+            return response(503 if out.get("offline") else 200, out)
         if method == "POST" and path == "/nudge":
             code, out = await ROBOT.nudge(payload)
             return response(code, out)
@@ -799,8 +851,12 @@ async def route(method: str, path: str, body: bytes) -> bytes:
         if method == "POST" and path == "/stop":
             return response(200, await ROBOT.stop())
     except Exception as e:
+        msg = str(e)
+        if any(k in msg.lower() for k in ("busy", "reserved", "409", "conflict")):
+            log.warning("request busy: %s", msg[:160])
+            return response(409, {"ok": False, "error": "arm busy, skip it"})
         log.exception("request failed")
-        return response(500, {"ok": False, "error": str(e)[:300]})
+        return response(500, {"ok": False, "error": msg[:300]})
     return response(404, {"ok": False, "error": "not found"})
 
 

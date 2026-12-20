@@ -159,9 +159,15 @@ export interface TaskResult {
   run_ms?: number;
   steps?: number;
 }
-export function task(instruction: string, t0 = epoch(), timeoutMs = 240000): Promise<TaskResult> {
+export function task(
+  instruction: string,
+  t0 = epoch(),
+  timeoutMs = 240000,
+  item?: string,
+): Promise<TaskResult> {
   return new Promise((resolve, reject) => {
-    const payload = JSON.stringify({ instruction, t0 });
+    // item (e.g. MED_A, snack) lets the robot service route PICK-spot props straight to pick_and_place.
+    const payload = JSON.stringify(item ? { instruction, t0, item } : { instruction, t0 });
     const req = http.request(
       {
         protocol: base.protocol,
