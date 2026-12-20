@@ -45,8 +45,9 @@ def plane_h(K, R, t, h):
     return K @ np.column_stack([R[:, 0], R[:, 1], h * R[:, 2] + t])
 
 
-def patch_aruco(mid, px=200):
-    m = F.cv2.aruco.generateImageMarker(F.cv2.aruco.getPredefinedDictionary(F.ARUCO_DICT), mid, px, borderBits=1)
+def patch_aruco(mid, px=200, dict_name="4X4_50"):
+    d = F.cv2.aruco.getPredefinedDictionary(getattr(F.cv2.aruco, "DICT_" + dict_name))
+    m = F.cv2.aruco.generateImageMarker(d, mid, px, borderBits=1)
     q = px // 4  # white quiet zone (marker = 40 mm of a 60 mm patch)
     return cv2.cvtColor(cv2.copyMakeBorder(m, q, q, q, q, cv2.BORDER_CONSTANT, value=255), cv2.COLOR_GRAY2BGR), 60.0
 
@@ -132,6 +133,73 @@ def run(kind, n=25, max_mm=5.0, mean_mm=2.0, label="", max_refused=0.1, **kw):
     return errs
 
 
+def patch_handmade(rng, px=200):
+    """Black square with 3 random light cells: not a valid code in any dictionary (like the cup's)."""
+    m = np.zeros((px, px), np.uint8)
+    c = px // 6
+    for _ in range(3):
+        i, j = rng.integers(1, 4, 2)
+        m[i * c + c // 4: (i + 1) * c + c // 2, j * c + c // 4: (j + 1) * c - c // 6] = 230
+    q = px // 4
+    return cv2.cvtColor(cv2.copyMakeBorder(m, q, q, q, q, cv2.BORDER_CONSTANT, value=255), cv2.COLOR_GRAY2BGR)
+
+
+def scene_side(seed, corner_dict="APRILTAG_36h11", handmade=False, el_deg=(25, 60)):
+    """Corners in another dictionary; prop = box with a marker on its camera-facing VERTICAL side."""
+    rng = np.random.default_rng(1000 + seed)
+    for _ in range(50):
+        K, R, t = camera(rng, el_deg)
+        H0 = plane_h(K, R, t, 0)
+        pts = F.apply_h(H0, list(CORNERS.values()))
+        if (pts[:, 0] > 60).all() and (pts[:, 0] < W - 60).all() and (pts[:, 1] > 60).all() and (pts[:, 1] < H - 60).all():
+            break
+    cw, ch = int((XR[1] - XR[0]) * S), int((YR[1] - YR[0]) * S)
+    canvas = np.clip(np.array((31, 114, 170)) + rng.normal(0, 8, (ch, cw, 3)), 0, 255).astype(np.uint8)
+    mm2c = np.array([[S, 0, -XR[0] * S], [0, S, -YR[0] * S], [0, 0, 1]])
+    for k, xy in CORNERS.items():
+        p, size = patch_aruco(k - 1, dict_name=corner_dict)
+        composite(canvas, p, mm2c @ patch_to_mm(p, size, xy, rng.uniform(0, 2 * math.pi)), (cw, ch))
+    img = cv2.warpPerspective(canvas, H0 @ np.linalg.inv(mm2c), (W, H), borderValue=(70, 75, 80))
+    C = -R.T @ t
+    prop = np.array([rng.uniform(200, 290), rng.uniform(-60, 60)])
+    yaw = rng.uniform(-0.5, 0.5)
+    n = (C[:2] - prop) / np.linalg.norm(C[:2] - prop)
+    n = np.array([[math.cos(yaw), -math.sin(yaw)], [math.sin(yaw), math.cos(yaw)]]) @ n
+    n3, ez = np.array([n[0], n[1], 0.0]), np.array([0, 0, 1.0])
+    u = np.cross(-n3, ez)
+    depth, width, hb, s_mm, zb = rng.uniform(40, 90), rng.uniform(70, 100), rng.uniform(100, 140), 50.0, rng.uniform(15, 40)
+    box = [np.r_[prop, 0] + a * n3 * depth / 2 + b * u * width / 2 + z * ez for a in (-1, 1) for b in (-1, 1) for z in (0, hb)]
+    bp = np.array([(K @ (R @ P + t))[:2] / (K @ (R @ P + t))[2] for P in box])
+    cv2.fillConvexPoly(img, cv2.convexHull(np.int32(bp)), (200, 205, 210))
+    patch = patch_handmade(rng) if handmade else patch_aruco(12)[0]
+    N, tot = patch.shape[0], s_mm * 1.5
+    base = np.r_[prop, 0] + n3 * depth / 2
+    G = K @ np.column_stack([R @ u, R @ ez, R @ base + t])
+    A = np.array([[tot / N, 0, -tot / 2], [0, -tot / N, zb - s_mm * 0.25 + tot], [0, 0, 1]])
+    composite(img, patch, G @ A, (W, H))
+    img = np.clip(cv2.GaussianBlur(img, (3, 3), 0.8) + rng.normal(0, 3, img.shape), 0, 255).astype(np.uint8)
+    spec = {"name": "box_side", "mount": "side", "size_mm": s_mm, "depth_mm": depth, "height_mm": hb}
+    spec.update({"square": "dark"} if handmade else {"aruco": 12})
+    return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes(), prop, spec, zb
+
+
+def test_side(handmade, n=20, max_mm=20.0, mean_mm=5.0):
+    errs, zerr = [], []
+    for seed in range(n):
+        jpeg, prop, spec, zb = scene_side(seed, handmade=handmade)
+        r = F.locate(jpeg, SPOTS, [spec], target="sim")
+        assert r["ok"] and r.get("corner_dict") == "APRILTAG_36h11", (seed, r["warnings"], r.get("corner_dict"), r["markers"])
+        o = r["objects"].get("box_side")
+        assert o, (seed, "side prop not found", r["markers"], r["warnings"])
+        errs.append(math.dist(o["xyz_mm"][:2], prop))
+        zerr.append(abs(o["marker_bottom_z_mm"] - zb))
+        assert errs[-1] < max_mm, (seed, round(errs[-1], 2), o, prop)
+    assert np.mean(errs) < mean_mm, np.mean(errs)
+    print(f"side-mounted {'hand-made square' if handmade else 'ArUco 4x4 id 12'} on a box, corners in AprilTag 36h11: "
+          f"{n}/{n}, centre xy error mean {np.mean(errs):.2f} mm, max {np.max(errs):.2f} mm; "
+          f"marker bottom height error mean {np.mean(zerr):.1f} mm")
+
+
 def test_rectify():
     jpeg, _, _ = scene(3, "aruco")
     r = F.locate(jpeg, SPOTS, ["box_a"], debug=True, target="sim")
@@ -161,4 +229,6 @@ if __name__ == "__main__":
     # stress: low handheld camera (tall props hide a far corner in ~half the views) on the wooden table
     run("aruco", max_mm=6.0, label=" low camera 18-35 deg, wood", el_deg=(18, 35), table=WOOD)
     run("color", max_mm=10.0, mean_mm=4.0, max_refused=0.4, label=" low camera 18-35 deg, wood", el_deg=(18, 35), table=WOOD)
+    test_side(handmade=False)
+    test_side(handmade=True)
     print("ALL PASS")

@@ -34,12 +34,17 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-ARUCO_DICT = cv2.aruco.DICT_4X4_50
+ARUCO_DICT = cv2.aruco.DICT_4X4_50  # the sheets --make-markers prints
+# Tried in this order; corners = ids 0..3 of the first dict that shows >= 3 of them. 16h5 is last: it false-fires.
+ARUCO_DICTS = ("4X4_50", "5X5_100", "6X6_250", "APRILTAG_36h11", "APRILTAG_25h9", "APRILTAG_16h5")
 MARKER_MM = 40.0  # printed black-square side of every ArUco marker
 POSTIT_MM = 76.0  # standard square Post-it side (size check only)
 DEFAULT_PROPS = {  # top-face fiducial of each prop; height = prop height (fiducial sits on top)
     "box_a": {"aruco": 10, "color": "pink", "height_mm": 50.0},
     "snack": {"aruco": 11, "color": "blue", "height_mm": 30.0},
+    # marker on the SIDE of a paper cup. Decoded if it is a real ArUco/AprilTag (set aruco/dict); else the
+    # largest black square with light cells in the frame. Sizes are guesses: measure them.
+    "cup": {"square": "dark", "mount": "side", "size_mm": 60.0, "radius_mm": 38.0, "height_mm": 110.0},
 }
 COLORS = {  # OpenCV HSV, H 0..179
     "yellow": [((23, 90, 160), (34, 255, 255))],  # Post-it yellow; the wooden demo table is H 18-19, S ~200
@@ -166,7 +171,8 @@ def camera_from_h(H_t2i, w, h, table_pts, focal_px=None):
     C = -R.T @ t
     if C[2] <= 1:
         return None
-    return {"f_px": round(f, 1), "f_assumed": assumed, "C_mm": [round(float(v), 1) for v in C]}
+    K = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1.0]])
+    return {"f_px": round(f, 1), "f_assumed": assumed, "C_mm": [round(float(v), 1) for v in C], "_K": K, "_R": R, "_t": t}
 
 
 def lift(p0, cam, height_mm):
@@ -180,16 +186,134 @@ def lift(p0, cam, height_mm):
 
 # ---------------------------------------------------------------- detection
 
-def detect_aruco(gray):
-    params = cv2.aruco.DetectorParameters()
-    params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
-    det = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(ARUCO_DICT), params)
-    corners, ids, _ = det.detectMarkers(gray)
+_DETECTORS = {}
+
+
+def detect_markers(gray, dicts=ARUCO_DICTS):
+    """{(dict_name, id): 4x2 corners} over several ArUco/AprilTag dictionaries (a quad decoded by two dicts
+    is kept once, for the earlier dict)."""
     out = {}
-    if ids is not None:
+    for dn in dicts:
+        if dn not in _DETECTORS:
+            params = cv2.aruco.DetectorParameters()
+            params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+            _DETECTORS[dn] = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, "DICT_" + dn)), params)
+        corners, ids, _ = _DETECTORS[dn].detectMarkers(gray)
+        if ids is None:
+            continue
         for c, i in zip(corners, ids.flatten()):
-            out[int(i)] = c.reshape(4, 2).astype(np.float64)
+            q = c.reshape(4, 2).astype(np.float64)
+            if any(np.linalg.norm(quad_center(q) - quad_center(o)) < 5 for o in out.values()):
+                continue
+            out[(dn, int(i))] = q
     return out
+
+
+def detect_aruco(gray, dicts=("4X4_50",)):
+    """{id: corners} for one dictionary (back-compat helper)."""
+    return {i: q for (d, i), q in detect_markers(gray, dicts).items()}
+
+
+def find_marker(allm, spec, dicts):
+    for dn in ([spec["dict"]] if spec.get("dict") else dicts):
+        if (dn, spec["aruco"]) in allm:
+            return dn, allm[(dn, spec["aruco"])]
+    return None, None
+
+
+def find_dark_squares(gray, min_area=600, max_area=90000):
+    """Undecodable square fiducials (hand-made, or bent round a cup): black quads with 1-8 light cells inside."""
+    th = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 51, 10)
+    cnts, hier = cv2.findContours(th, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    out = []
+    if hier is None:
+        return out
+    hier = hier[0]
+    for i, c in enumerate(cnts):
+        if hier[i][3] != -1:
+            continue
+        a = cv2.contourArea(c)
+        if not (min_area < a < max_area):
+            continue
+        hull = cv2.convexHull(c)
+        q = cv2.approxPolyDP(hull, 0.04 * cv2.arcLength(hull, True), True).reshape(-1, 2)
+        if len(q) != 4 or a / max(cv2.contourArea(hull), 1) < 0.8:
+            continue
+        holes, j = [], hier[i][2]
+        while j != -1:
+            ha = cv2.contourArea(cnts[j])
+            if ha > 0.01 * a:
+                holes.append(ha)
+            j = hier[j][0]
+        sides = np.linalg.norm(np.roll(q, -1, 0) - q, axis=1)
+        if not (1 <= len(holes) <= 8) or sum(holes) > 0.6 * a or sides.max() > 2.5 * sides.min():
+            continue
+        qq = q.astype(np.float32).reshape(-1, 1, 2)
+        cv2.cornerSubPix(gray, qq, (4, 4), (-1, -1), (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.01))
+        out.append({"quad": qq.reshape(4, 2).astype(np.float64), "area": float(a), "holes": len(holes)})
+    out.sort(key=lambda d: -d["area"])
+    return out
+
+
+def side_marker(H, cam, quad, size_mm, radius_mm=None, depth_mm=None, method="pnp"):
+    """Marker on a VERTICAL face (side of a cup or box) -> object centre on the table.
+    ASSUMES the marker's square is upright (two sides vertical: cylinder lines on a cup) and size_mm tall.
+    Projected onto the table plane, its two vertical edges point straight at the camera; bottom vs top projection
+    and the known height give the bottom edge's true height and XY. Centre = bottom-edge midpoint pushed away from
+    the camera by sqrt(r^2 - (chord/2)^2) for a cylinder of radius r, or depth/2 for a box face."""
+    if cam is None:
+        return None
+    P = apply_h(H, quad)
+    C = np.asarray(cam["C_mm"], float)
+    cxy, cz = C[:2], C[2]
+
+    def ang(i, j):
+        a, b = P[i] - cxy, P[j] - cxy
+        return abs(math.atan2(a[0] * b[1] - a[1] * b[0], a @ b))
+
+    edges = min((((0, 1), (2, 3)), ((1, 2), (3, 0))), key=lambda pr: ang(*pr[0]) + ang(*pr[1]))
+    tilt = round(math.degrees(ang(*edges[0]) + ang(*edges[1])), 2)
+    if method == "pnp":
+        # pose of the marker from its 4 corners (camera K, R, t from the table homography). On a cup the printed
+        # square bends round the cylinder: its corners span a chord 2r sin(s/2r) and sit r cos(s/2r) off the axis.
+        q = np.asarray(quad, float)
+        if edges[0] == (0, 1):
+            q = np.roll(q, -1, 0)  # make 0-1 / 2-3 the horizontal edges
+        if np.sum(q[:, 0] * np.roll(q[:, 1], -1) - np.roll(q[:, 0], -1) * q[:, 1]) < 0:
+            q = q[[0, 3, 2, 1]]  # clockwise in the image, like ArUco
+        wdt = 2 * radius_mm * math.sin(min(size_mm / (2 * radius_mm), math.pi / 2)) if radius_mm else size_mm
+        obj = np.array([[-wdt / 2, size_mm / 2, 0], [wdt / 2, size_mm / 2, 0], [wdt / 2, -size_mm / 2, 0], [-wdt / 2, -size_mm / 2, 0]])
+        ok, rvec, tvec = cv2.solvePnP(obj, q, cam["_K"], None, flags=cv2.SOLVEPNP_IPPE)
+        if not ok:
+            return None
+        Rm = cv2.Rodrigues(rvec)[0]
+        ctab = cam["_R"].T @ (tvec.ravel() - cam["_t"])
+        ntab = cam["_R"].T @ Rm[:, 2]
+        nh = ntab[:2] / max(np.linalg.norm(ntab[:2]), 1e-9)
+        if nh @ (cxy - ctab[:2]) < 0:
+            nh = -nh
+        off = radius_mm * math.cos(min(size_mm / (2 * radius_mm), math.pi / 2)) if radius_mm else (depth_mm or 0.0) / 2
+        return {"xy": ctab[:2] - off * nh, "marker_bottom_z_mm": round(float(ctab[2] - size_mm / 2), 1),
+                "face_tilt_deg": round(math.degrees(math.asin(min(1.0, abs(float(ntab[2]))))), 1), "edge_tilt_deg": tilt}
+    zbs, bottoms = [], []
+    for i, j in edges:
+        bi, ti = (i, j) if np.linalg.norm(P[i] - cxy) < np.linalg.norm(P[j] - cxy) else (j, i)
+        b, t = np.linalg.norm(P[bi] - cxy), np.linalg.norm(P[ti] - cxy)
+        if t - b < 1e-6:
+            return None
+        zbs.append(cz - t * size_mm / (t - b))
+        bottoms.append(P[bi])
+    zb = float(np.mean(zbs))
+    B = [cxy + (1 - zb / cz) * (p - cxy) for p in bottoms]
+    m = (B[0] + B[1]) / 2
+    e = B[1] - B[0]
+    chord = float(np.linalg.norm(e))
+    n = np.array([-e[1], e[0]]) / max(chord, 1e-9)
+    if n @ (cxy - m) < 0:
+        n = -n  # face normal points at the camera; the object's centre is behind the face
+    off = math.sqrt(max(radius_mm ** 2 - (chord / 2) ** 2, 0.0)) if radius_mm else (depth_mm or 0.0) / 2
+    return {"xy": m - off * n, "marker_bottom_z_mm": round(zb, 1), "edge_z_spread_mm": round(abs(zbs[0] - zbs[1]), 1),
+            "edge_tilt_deg": tilt}
 
 
 def find_blobs(hsv, color, min_area=60, max_n=6, gray=None, compact=False):
@@ -313,7 +437,8 @@ def decode(jpeg):
 
 
 def locate(jpeg_bytes, spots, props=None, *, mode="auto", corner_color="yellow", table_z_mm=0.0,
-           prev_h=None, focal_px=None, debug=False, target="cloud", marker_mm=MARKER_MM, postit_mm=POSTIT_MM):
+           prev_h=None, focal_px=None, debug=False, target="cloud", marker_mm=MARKER_MM, postit_mm=POSTIT_MM,
+           dicts=ARUCO_DICTS):
     """Metric prop positions in the robot frame.
 
     spots: GET /spots json (needs C1..C4). props: names from DEFAULT_PROPS or dicts
@@ -333,7 +458,14 @@ def locate(jpeg_bytes, spots, props=None, *, mode="auto", corner_color="yellow",
         res["warnings"].append(f"need taught spots C1..C4, have {['C%d' % k for k in cxy]}")
         return res
 
-    markers = detect_aruco(gray) if mode in ("auto", "aruco") else {}
+    allm = detect_markers(gray, dicts) if mode in ("auto", "aruco") else {}
+    res["markers"] = [{"dict": d, "id": i, "px": [round(float(v), 1) for v in quad_center(q)]} for (d, i), q in allm.items()]
+    markers = {}
+    for dn in dicts:  # corners: ids 0..3 of the first dictionary that shows at least 3 of them
+        m = {i: q for (d, i), q in allm.items() if d == dn}
+        if sum((k - 1) in m for k in cxy) >= 3:
+            markers, res["corner_dict"] = m, dn
+            break
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     found = {k: quad_center(markers[k - 1]) for k in cxy if (k - 1) in markers}
     size_err, corner_quads, corner_quad_pts = [], {}, {}
@@ -390,19 +522,34 @@ def locate(jpeg_bytes, spots, props=None, *, mode="auto", corner_color="yellow",
     res["homography_rms_mm"] = round(rms, 2) if rms is not None else None
     Ht2i = np.linalg.inv(H)
     cam = camera_from_h(Ht2i, w, h, tab_pts, focal_px) if (len(ks) >= 4 or refined) else None
-    res["camera"] = cam
+    res["camera"] = {k: v for k, v in cam.items() if not k.startswith("_")} if cam else None
     res["H_px_to_mm"] = H.tolist()
     if cam is None:
         res["warnings"].append("camera centre unknown: no parallax fix for prop height")
     elif cam["f_assumed"]:
         res["warnings"].append("focal length unobservable (camera ~straight down): assumed 0.75*width")
 
+    used_quads = [q for q in corner_quads.values()]
     for name, spec in specs.items():
         hmm = float(spec.get("height_mm", 0.0))
-        px, src, conf = None, None, 0.0
-        if spec.get("aruco") is not None and spec["aruco"] in markers:
-            q = markers[spec["aruco"]]
-            px, src, conf = quad_center(q), f"aruco:{spec['aruco']}", 1.0
+        px, src, conf, q, extra = None, None, 0.0, None, {}
+        if spec.get("aruco") is not None:
+            dn, q = find_marker(allm, spec, dicts)
+            if q is not None:
+                src, conf = f"{dn}:{spec['aruco']}", 1.0
+        if q is None and spec.get("square") == "dark":
+            lo, hi = tab_pts.min(0) - 200, tab_pts.max(0) + 200  # must land on the table near the corners
+
+            def on_table(c):
+                v = H @ [c[0], c[1], 1]
+                return v[2] * (H[2] @ [*img_pts.mean(0), 1]) > 0 and bool(np.all((v[:2] / v[2] > lo) & (v[:2] / v[2] < hi)))
+            sq = [d for d in find_dark_squares(gray) if on_table(quad_center(d["quad"]))
+                  and not any(np.linalg.norm(quad_center(d["quad"]) - quad_center(u)) < 10 for u in used_quads + list(allm.values()))]
+            if sq:
+                q, src, conf = sq[0]["quad"], f"dark_square({len(sq)} in frame)", 0.6 if len(sq) == 1 else 0.3
+        if q is not None:
+            used_quads.append(q)
+            px = quad_center(q)
         elif spec.get("color") and spec["color"] != corner_color and mode in ("auto", "color"):
             bl = find_blobs(hsv, spec["color"], max_n=1, gray=gray)
             if bl:
@@ -410,15 +557,25 @@ def locate(jpeg_bytes, spots, props=None, *, mode="auto", corner_color="yellow",
                 conf = 0.8 if bl[0]["quad"] is not None else 0.5
         if px is None:
             continue
-        p0 = apply_h(H, [px])[0]
-        xy = lift(p0, cam, hmm)
-        if cam is None and hmm:
-            conf *= 0.5
+        if spec.get("mount") == "side" and q is not None:
+            sm = side_marker(H, cam, q, float(spec.get("size_mm", marker_mm)), spec.get("radius_mm"), spec.get("depth_mm"),
+                             spec.get("side_method", "pnp"))
+            if sm is None:
+                res["warnings"].append(f"{name}: side marker needs the camera centre")
+                continue
+            xy = sm.pop("xy")
+            extra = {"mount": "side", **sm}
+            if sm.get("face_tilt_deg", 0) > 15 or sm.get("edge_z_spread_mm", 0) > 10 or sm["edge_tilt_deg"] > 6:
+                conf *= 0.5  # marker not upright / not on a vertical face / wrong size_mm
+        else:
+            xy = lift(apply_h(H, [px])[0], cam, hmm)
+            if cam is None and hmm:
+                conf *= 0.5
         if rms is not None and rms > 5:
             conf *= 0.5
         res["objects"][name] = {"px": [round(float(px[0]), 1), round(float(px[1]), 1)],
                                 "xyz_mm": [round(float(xy[0]), 1), round(float(xy[1]), 1), round(table_z_mm + hmm / 2, 1)],
-                                "confidence": round(conf, 2), "source": src, "height_mm": hmm}
+                                "confidence": round(conf, 2), "source": src, "height_mm": hmm, **extra}
     res["ok"] = (len(ks) >= 4 and (rms is None or rms < 10)) or (len(ks) == 3 and refined and rms is not None and rms < 3)
     if len(ks) == 3:
         res["warnings"].append(f"3/4 corners (missing {sorted(set(f'C{k}' for k in cxy) - set(res['corners_found']))}):"
@@ -545,6 +702,7 @@ def main():
     ap.add_argument("--camera", help="RUA camera name (rua camera snapshot <name>)")
     ap.add_argument("--image", help="local frame instead of --camera ('-' = JPEG on stdin)")
     ap.add_argument("--spots", default="http://127.0.0.1:8799/spots", help="GET /spots URL, spots.json path or inline JSON")
+    ap.add_argument("--dicts", default=",".join(ARUCO_DICTS), help="marker dictionaries to try, in order")
     ap.add_argument("--quiet", action="store_true", help="JSON only on stdout, write no debug images (for subprocess use)")
     ap.add_argument("--target", default="cloud", help="spots.json section when --spots is the file")
     ap.add_argument("--props", default=",".join(DEFAULT_PROPS))
@@ -592,7 +750,8 @@ def main():
             d["height_mm"] = heights[n]
         props.append(d)
     r = locate(jpeg, load_spots(a.spots), props, mode=a.mode, corner_color=a.corner_color,
-               focal_px=a.focal_px, debug=not a.quiet, target=a.target, marker_mm=a.marker_mm, postit_mm=a.postit_mm)
+               focal_px=a.focal_px, debug=not a.quiet, target=a.target, marker_mm=a.marker_mm, postit_mm=a.postit_mm,
+               dicts=tuple(d for d in a.dicts.split(",") if d))
     if a.quiet:
         print(json.dumps(r))
         return 0 if r["ok"] else 1
