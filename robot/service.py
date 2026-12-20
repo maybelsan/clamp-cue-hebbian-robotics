@@ -1,0 +1,346 @@
+"""Desk Buddy robot service: 127.0.0.1:8799, contract section 1.
+
+Fast path: one warm RuaClient (native Rust client, one keep-alive HTTP connection +
+one SSE state stream), session + enable once at startup, every gesture compiled at
+startup, POST /gesture = one start_compiled_job_execution round trip.
+Preempt = cancel running run, then submit (retried while the arm is still busy).
+
+Run: uv run --project ~/Projects/rua --locked python robot/service.py
+"""
+
+import asyncio
+import json
+import logging
+import math
+import os
+import socket
+import time
+
+TARGET = os.environ.get("RUA_TARGET", "sim")
+SIM_URL = "http://127.0.0.1:8792"
+CLOUD_URL = "https://api.hebbianrobotics.com"
+CLOUD_ROBOT = "945a9ed8-bf27-4790-9c84-63fead891cc2"
+PORT = int(os.environ.get("ROBOT_PORT", "8799"))
+MOVE_THRESHOLD_RAD = math.radians(0.5)  # "visibly moving"
+
+if TARGET == "cloud":
+    # Real arm with a person next to it. Refuse unless a human explicitly arms it.
+    if os.environ.get("RUA_CLOUD_MOTION_SUPERVISED") != "yes":
+        raise SystemExit("RUA_TARGET=cloud needs RUA_CLOUD_MOTION_SUPERVISED=yes (human at the arm)")
+    os.environ["RUA_API_URL"] = CLOUD_URL
+else:
+    TARGET = "sim"
+    os.environ["RUA_API_URL"] = SIM_URL
+
+from hebbian_rua import RuaClient  # noqa: E402
+from hebbian_rua.client.contract.server_api import (  # noqa: E402
+    Job,
+    JobCompiled,
+    JobJointsGoal,
+    JobMove,
+    JobStep,
+    JobWaypoint,
+)
+
+from gestures import GESTURES, look_pose  # noqa: E402
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+log = logging.getLogger("robot")
+ARM = "arm"
+
+
+def now_ms() -> float:
+    return time.time() * 1000.0
+
+
+def rad(ds):
+    return [math.radians(d) for d in ds]
+
+
+def build_job(steps) -> Job:
+    # RUA requires a step end (stop) at every reversal, so each `via` point becomes
+    # its own settling step. Pass-through waypoints are only valid without reversal.
+    out = []
+    for s in steps:
+        for i, j in enumerate([*s["via"], s["goal"]]):
+            out.append(
+                JobStep(
+                    arms={
+                        ARM: JobMove(
+                            goal=JobJointsGoal(joints=rad(j)),
+                            max_joint_speed=float(s["speed"]),
+                            gripper_opening=s["grip"] if i == 0 else None,
+                        )
+                    }
+                )
+            )
+    return Job(steps=out)
+
+
+def cloud_token() -> str:
+    path = os.path.expanduser("~/.config/rua/cloud-session.json")
+    with open(path) as f:
+        return json.load(f)["access_token"]
+
+
+class Robot:
+    def __init__(self):
+        self.client: RuaClient | None = None
+        self.compiled: dict[str, str] = {}
+        self.look_compiled: dict[tuple[int, int], str] = {}
+        self.warm = False
+        self.lock = asyncio.Lock()  # serialises submissions (latest-wins via generation)
+        self.gen = 0
+        self.run_id: str | None = None
+        self.run_kind: str | None = None  # "gesture" | "look"
+        self.look_cell: tuple[int, int] | None = None
+        self.look_pending: tuple[int, int] | None = None
+        self.look_event = asyncio.Event()
+        self.last: dict = {}
+        self.history: list[dict] = []
+
+    async def start(self):
+        if TARGET == "cloud":
+            self.client = RuaClient(CLOUD_URL, robot=CLOUD_ROBOT, bearer_token=cloud_token())
+        else:
+            self.client = RuaClient(SIM_URL)
+        c = self.client
+        await c.connect_to_robot("desk-buddy-robot-service", record=False)
+        arm = c.arm(ARM)
+        st = await arm.state()
+        if str(st.mode) not in ("holding", "moving", "ArmMode.holding", "ArmMode.moving"):
+            r = await arm.enable()
+            log.info("enable -> completed=%s", getattr(r, "completed", r))
+        t = time.perf_counter()
+        for name, steps in GESTURES.items():
+            out = await c.compile_job(build_job(steps))
+            if not isinstance(out, JobCompiled):
+                raise SystemExit(f"gesture {name} rejected: {out}")
+            self.compiled[name] = out.artifact.compilation_id
+        for ix in range(-2, 3):
+            for iy in range(-2, 3):
+                out = await c.compile_job(build_job([{"goal": look_pose(ix, iy), "via": [], "speed": 1.5, "grip": None}]))
+                if isinstance(out, JobCompiled):
+                    self.look_compiled[(ix, iy)] = out.artifact.compilation_id
+        log.info("compiled %d gestures + %d look cells in %.0f ms", len(self.compiled), len(self.look_compiled), (time.perf_counter() - t) * 1000)
+        # Warm the submit path (TLS/conn/stream already up): one state read.
+        await c.state()
+        self.warm = True
+        asyncio.create_task(self._look_loop())
+
+    async def _submit(self, cid: str, purpose: str) -> str:
+        """Cancel current run (if any) and submit compiled job. Returns run id."""
+        c = self.client
+        prev = self.run_id
+        if prev is not None:
+            try:
+                await c.cancel_job_run(prev)
+            except Exception as e:  # already finished etc.
+                log.debug("cancel %s: %s", prev, e)
+        deadline = time.perf_counter() + 3.0
+        while True:
+            try:
+                h = await c.start_compiled_job_execution(cid, purpose=purpose)
+                return h.id
+            except Exception as e:
+                msg = str(e).lower()
+                if ("busy" in msg or "reserved" in msg or "conflict" in msg or "409" in msg) and time.perf_counter() < deadline:
+                    await asyncio.sleep(0.005)
+                    continue
+                raise
+
+    async def gesture(self, name: str, t0: float | None) -> dict:
+        t_recv = now_ms()
+        self.gen += 1
+        my_gen = self.gen
+        async with self.lock:
+            if my_gen != self.gen:  # a newer gesture arrived while we waited: latest wins
+                return {"ok": False, "name": name, "superseded": True}
+            baseline = await self._joints()
+            t_submit = now_ms()
+            run_id = await self._submit(self.compiled[name], name)
+            t_acc = now_ms()
+            self.run_id, self.run_kind = run_id, "gesture"
+        rec = {
+            "name": name,
+            "run_id": run_id,
+            "t0": t0,
+            "t_recv": t_recv,
+            "t_submit": t_submit,
+            "t_accepted": t_acc,
+            "accepted_ms": t_acc - t_recv,
+            "t0_to_accepted_ms": (t_acc - t0) if t0 else None,
+        }
+        self.last = rec
+        self.history.append(rec)
+        del self.history[:-50]
+        asyncio.create_task(self._watch(run_id, baseline, rec))
+        log.info("gesture %s accepted %.1f ms run=%s", name, rec["accepted_ms"], run_id)
+        return {"ok": True, "name": name, "accepted_ms": round(rec["accepted_ms"], 2), "run_id": run_id}
+
+    async def _joints(self):
+        s = await self.client.state()
+        return list(s.arms[0].measured_joints)
+
+    async def _watch(self, run_id: str, baseline, rec: dict):
+        """Record first measurable joint change (warm SSE state stream) and completion."""
+        c = self.client
+        try:
+            async with asyncio.timeout(3.0):
+                while True:
+                    cursor = c.change_stamp()
+                    s = await c.state()
+                    a = s.arms[0]
+                    if max(abs(m - b) for m, b in zip(a.measured_joints, baseline)) > MOVE_THRESHOLD_RAD:
+                        t_move = now_ms()
+                        rec["t_first_motion"] = t_move
+                        rec["first_motion_ms"] = t_move - rec["t_recv"]
+                        sampled = getattr(a, "sampled_unix_nano", None)
+                        if sampled:
+                            rec["sample_first_motion_ms"] = int(getattr(sampled, "root", sampled)) / 1e6 - rec["t_recv"]
+                        log.info("gesture %s first motion %.1f ms after recv", rec["name"], rec["first_motion_ms"])
+                        break
+                    await c.wait_for_change(cursor)
+        except TimeoutError:
+            rec["first_motion_ms"] = None
+        try:
+            r = await c.wait_for_job_run(run_id)
+            rec["outcome"] = str(r.phase.state) if hasattr(r.phase, "state") else str(r.phase)
+            rec["done_ms"] = now_ms() - rec["t_recv"]
+        except Exception as e:
+            rec["outcome"] = f"error {e}"
+        if self.run_id == run_id:
+            self.run_id, self.run_kind = None, None
+
+    async def look(self, x: float, y: float):
+        ix = max(-2, min(2, round(x * 2)))
+        iy = max(-2, min(2, round(y * 2)))
+        self.look_pending = (ix, iy)
+        self.look_event.set()
+
+    async def _look_loop(self):
+        while True:
+            await self.look_event.wait()
+            self.look_event.clear()
+            cell, self.look_pending = self.look_pending, None
+            if cell is None or cell == self.look_cell or cell not in self.look_compiled:
+                continue
+            if self.run_kind == "gesture":
+                continue  # ignored while a gesture runs
+            async with self.lock:
+                if self.run_kind == "gesture":
+                    continue
+                try:
+                    rid = await self._submit(self.look_compiled[cell], "look")
+                    self.run_id, self.run_kind, self.look_cell = rid, "look", cell
+                    asyncio.create_task(self._clear_when_done(rid))
+                except Exception as e:
+                    log.warning("look failed: %s", e)
+            await asyncio.sleep(0.15)  # coalesce: at most ~6 look moves/s
+
+    async def _clear_when_done(self, rid):
+        try:
+            await self.client.wait_for_job_run(rid)
+        finally:
+            if self.run_id == rid:
+                self.run_id, self.run_kind = None, None
+
+    async def stop(self) -> dict:
+        t = now_ms()
+        self.gen += 1
+        async with self.lock:
+            if self.run_id:
+                try:
+                    await self.client.cancel_job_run(self.run_id)
+                except Exception:
+                    pass
+            r = await self.client.arm(ARM).stop()
+            self.run_id, self.run_kind, self.look_cell = None, None, None
+        return {"ok": True, "stop_ms": round(now_ms() - t, 2), "result": str(getattr(r, "outcome", ""))[:80]}
+
+
+ROBOT = Robot()
+
+
+def response(status: int, body: dict) -> bytes:
+    data = json.dumps(body).encode()
+    reason = {200: "OK", 400: "Bad Request", 404: "Not Found", 500: "Internal Server Error", 503: "Service Unavailable"}[status]
+    head = (
+        f"HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {len(data)}\r\n"
+        "Connection: keep-alive\r\nAccess-Control-Allow-Origin: *\r\n"
+        "Access-Control-Allow-Headers: content-type\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\n\r\n"
+    )
+    return head.encode() + data
+
+
+async def route(method: str, path: str, body: bytes) -> bytes:
+    path = path.split("?", 1)[0]
+    if method == "OPTIONS":
+        return response(200, {"ok": True})
+    if method == "GET" and path == "/health":
+        return response(200, {"ok": True, "target": TARGET, "warm": ROBOT.warm, "gestures": list(GESTURES)})
+    if method == "GET" and path == "/metrics":
+        return response(200, {"last": ROBOT.last, "history": ROBOT.history[-20:]})
+    if not ROBOT.warm:
+        return response(503, {"ok": False, "error": "warming up"})
+    try:
+        payload = json.loads(body or b"{}")
+    except ValueError:
+        return response(400, {"ok": False, "error": "bad json"})
+    try:
+        if method == "POST" and path == "/gesture":
+            name = payload.get("name")
+            if name not in ROBOT.compiled:
+                return response(400, {"ok": False, "error": f"unknown gesture {name!r}", "gestures": list(GESTURES)})
+            return response(200, await ROBOT.gesture(name, payload.get("t0")))
+        if method == "POST" and path == "/look":
+            await ROBOT.look(float(payload.get("x", 0)), float(payload.get("y", 0)))
+            return response(200, {"ok": True})
+        if method == "POST" and path == "/stop":
+            return response(200, await ROBOT.stop())
+    except Exception as e:
+        log.exception("request failed")
+        return response(500, {"ok": False, "error": str(e)[:300]})
+    return response(404, {"ok": False, "error": "not found"})
+
+
+async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+    sock = writer.get_extra_info("socket")
+    if sock is not None:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    try:
+        while True:
+            head = await reader.readuntil(b"\r\n\r\n")
+            lines = head.decode("latin-1").split("\r\n")
+            method, path, _ = lines[0].split(" ", 2)
+            length = 0
+            close = False
+            for ln in lines[1:]:
+                k, _, v = ln.partition(":")
+                k = k.strip().lower()
+                if k == "content-length":
+                    length = int(v.strip())
+                elif k == "connection" and v.strip().lower() == "close":
+                    close = True
+            body = await reader.readexactly(length) if length else b""
+            writer.write(await route(method, path, body))
+            await writer.drain()
+            if close:
+                break
+    except (asyncio.IncompleteReadError, ConnectionError, ValueError):
+        pass
+    finally:
+        writer.close()
+
+
+async def main():
+    server = await asyncio.start_server(handle, "127.0.0.1", PORT)
+    log.info("listening on 127.0.0.1:%d target=%s (warming)", PORT, TARGET)
+    await ROBOT.start()
+    log.info("warm: %s", list(ROBOT.compiled))
+    async with server:
+        await server.serve_forever()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

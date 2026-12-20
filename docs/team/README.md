@@ -35,11 +35,11 @@ GitHub link. Finals 18:00 (3 min pitch + 2 min Q&A). Video recording starts by ~
 
 | Task | Owner | Branch | Status | Notes |
 | --- | --- | --- | --- | --- |
-| Robot service `robot/` (warm RUA, gestures, latency bench) | felix (agent ROBOT) | felix/desk-buddy | in progress | sim first; contract §1 |
-| Server director + macOS signals + `/api/buddy` | felix (agent DIRECTOR) | felix/desk-buddy | in progress | contract §2, §5 |
-| Browser: video to gpt-live, MediaPipe, latency HUD | felix (agent BROWSER) | felix/desk-buddy | in progress | contract §2 |
-| Persona prompt + pre-rendered barks (TTS) | felix (agent PERSONA) | felix/desk-buddy | in progress | contract §3, §4 |
-| Latency research (OpenAI Live, RUA, network) | felix (agent RESEARCH) | — | in progress | findings → DECISIONS.md |
+| Robot service `robot/` (warm RUA, gestures, latency bench) | felix (agent ROBOT) | felix/desk-buddy | done (sim) | sim first; contract §1 |
+| Server director + macOS signals + `/api/buddy` | felix (agent DIRECTOR) | felix/desk-buddy | done | contract §2, §5 |
+| Browser: video to gpt-live, MediaPipe, latency HUD | felix (agent BROWSER) | felix/desk-buddy | done, needs browser test | contract §2 |
+| Persona prompt + pre-rendered barks (TTS) | felix (agent PERSONA) | felix/desk-buddy | done | contract §3, §4 |
+| Latency research (OpenAI Live, RUA, network) | felix (agent RESEARCH) | — | done | findings → DECISIONS.md |
 | Gesture tuning on the real cloud arm | unclaimed | | todo | needs a human at the arm |
 | Demo script + 1-min video + posts | unclaimed | | todo | start by 15:30 |
 | Pitch deck / 3-min pitch | unclaimed | | todo | |

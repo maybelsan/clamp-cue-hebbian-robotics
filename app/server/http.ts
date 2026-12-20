@@ -144,13 +144,24 @@ export function createHttpApp(
       const url = new URL(req.url || '/', settings.origin);
       if (req.method === 'GET' && url.pathname.startsWith('/barks/')) {
         const id = decodeURIComponent(url.pathname.slice('/barks/'.length));
-        const file = /^[\w.-]{1,128}$/.test(id) ? barks?.barkFilePath(id) : undefined;
+        const valid = /^[\w.-]{1,128}$/.test(id);
+        const bytes = valid ? barks?.barkBytes?.(id) : undefined;
+        if (bytes) {
+          res.writeHead(200, {
+            'Content-Type': 'audio/wav',
+            'Content-Length': bytes.length,
+            'Cache-Control': 'public, max-age=31536000, immutable',
+          });
+          res.end(bytes);
+          return;
+        }
+        const file = valid ? barks?.barkFilePath(id) : undefined;
         const info = file ? await stat(file).catch(() => undefined) : undefined;
         if (!file || !info?.isFile()) throw new SampleError(404, 'not_found', 'Unknown bark.');
         res.writeHead(200, {
           'Content-Type': AUDIO_TYPES[extname(file).toLowerCase()] || 'application/octet-stream',
           'Content-Length': info.size,
-          'Cache-Control': 'public, max-age=31536000, immutable',
+          'Cache-Control': 'no-cache',
         });
         createReadStream(file)
           .on('error', () => res.destroy())
@@ -167,7 +178,7 @@ export function createHttpApp(
         if (!manifest) throw new SampleError(503, 'barks_unavailable', 'Barks are not ready.');
         json(res, 200, {
           format: manifest.format,
-          barks: manifest.barks.map(({ id, state, text }) => ({ id, state, text })),
+          barks: manifest.barks.map(({ id, state, text, ms }) => ({ id, state, text, ms })),
         });
         return;
       }
@@ -209,6 +220,8 @@ export function createHttpApp(
           model: MODEL,
           backendModel: settings.backendModel,
           maxSessionSeconds: settings.maxSessionSeconds,
+          warp: true,
+          nudgePath: tuning.nudgePath,
         });
         return;
       }
@@ -249,7 +262,13 @@ export function createHttpApp(
       }
       if (url.pathname !== '/api/sessions') throw new SampleError(404, 'not_found', 'Endpoint not found.');
       if (
-        Object.keys(payload).sort().join(',') !== 'mode,operationId,sdp' ||
+        !['mode,operationId,sdp', 'dcid,mode,operationId,sdp'].includes(
+          Object.keys(payload).sort().join(','),
+        ) ||
+        (payload.dcid !== undefined &&
+          (!Number.isInteger(payload.dcid) ||
+            (payload.dcid as number) < 0 ||
+            (payload.dcid as number) > 65534)) ||
         !['responses', 'client'].includes(String(payload.mode)) ||
         typeof payload.sdp !== 'string' ||
         !payload.sdp.startsWith('v=0') ||
@@ -306,7 +325,7 @@ export function createHttpApp(
         }, 30000);
         timer.unref();
       });
-      const sdp = await session.start(payload.sdp);
+      const sdp = await session.start(payload.sdp, payload.dcid as number | undefined);
       if (!res.destroyed) json(res, 201, { id: session.id, sdp });
     } catch (error) {
       if (!res.destroyed && !res.headersSent) {
@@ -323,6 +342,7 @@ export function createHttpApp(
   // Always-on buddy channel (contract section 2): vision in, bark/director/latency out.
   const buddySockets = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
   const buddyClients = new Set<WebSocket>();
+  director.setBrowserPresence(() => buddyClients.size > 0);
   director.setBroadcast((message) => {
     const frame = JSON.stringify(message);
     for (const ws of buddyClients) if (ws.readyState === WebSocket.OPEN) ws.send(frame);
