@@ -22,14 +22,15 @@ from agent_quickstart import (  # noqa: E402  (RUA's reference agent loop pieces
     must_stop_after_tools,
     next_observation_revisions,
 )
-from hebbian_rua import RobotToolCall, TaskOutcome, agent_task, filter_job_actions  # noqa: E402
-from hebbian_rua.client.contract.server_api import ArmMode  # noqa: E402
+from hebbian_rua import RobotToolCall, RobotToolResult, RobotToolSpec, TaskOutcome, agent_task, filter_job_actions  # noqa: E402
+from hebbian_rua.client.contract.server_api import ArmMode, JobJointsGoal, JobMove  # noqa: E402
 from hebbian_rua.client.llm.openai import OpenAIRobotTools  # noqa: E402
 
 MODEL = os.environ.get("TASK_MODEL", "gpt-6.1-terra")
 MAX_TURNS = int(os.environ.get("TASK_MAX_TURNS", "16"))
 # Default deliberation made each turn ~7 s (13:10 run: 85 s of 119 s was model time). Low effort is ~2-3x faster.
 REASONING_EFFORT = os.environ.get("TASK_REASONING_EFFORT", "low")
+PREFETCH = os.environ.get("TASK_PREFETCH_SURVEY", "yes") == "yes"  # survey-pose move in parallel with model turn 1
 SPEED_CAP = float(os.environ.get("TASK_MAX_JOINT_SPEED", "0.8"))  # rad/s, profile max 2.5
 ENV_FILE = os.path.expanduser("~/Projects/hebbian-robotics-v1/app/.env")
 OFFLINE_MODES = {ArmMode.disconnected, ArmMode.reconnected, ArmMode.faulted}
@@ -68,8 +69,12 @@ def safety_prompt(handoff: list[float], pan_offset_deg: float) -> str:
         "came back 'limited'. Put MANY steps in ONE run_job (e.g. open gripper, move above the object, descend, close, "
         "lift, move over the target, descend, open, lift away) instead of one small move per turn. Stay well inside the "
         "arm's reach (about 0.10-0.25 m from the base, 0.03-0.20 m high) so moves are not limited. "
-        "HOW TO WORK: 1) If you cannot see the object, SEARCH for it with one sweep job (look left, centre, right, down) "
-        "then act. 2) Grasp from above with the gripper open wide. 3) If a grasp misses, adjust once and retry. "
+        "FAST PATH, use it for ANY move/fetch/hand-over-an-object task: look at the images you already have (the arm "
+        "starts in a survey pose looking at the table), estimate the object's position in mm in the base frame, then call "
+        "pick_and_place ONCE (it does open, approach, descend, grasp, lift, carry, descend, release, lift in one job and "
+        "clamps targets to the reachable box). Then finish. Only if you cannot see the object, call look_survey once "
+        "(left/centre/right wrist-camera views), then pick_and_place. Use run_job only for tasks that are not "
+        "pick-and-place. If a grasp visibly missed, call pick_and_place once more with a corrected position. "
         f"5) To hand something to the person, put it at the HANDOFF spot {handoff} m (base frame, +X forward, +Y left, +Z up; "
         f"the person sits about {pan_offset_deg:.0f} degrees of pan from +X). "
         "ONLY HARD RULE: never aim the gripper at a person's face or body and never push into a person. "
@@ -77,15 +82,155 @@ def safety_prompt(handoff: list[float], pan_offset_deg: float) -> str:
     )
 
 
+HOME_J = [0.0, -64.0, 20.0, 85.0, -92.0]  # wrist camera sees the table in front (sim-checked)
+SURVEY_PANS = (35.0, 0.0, -35.0)  # left, centre, right of the user direction
+SAFE_R_MM = (120.0, 270.0)  # radial reach box for down-approach grasps (sim preview grid)
+SAFE_Z_MM = (15.0, 150.0)
+HOVERS_MM = (60.0, 45.0, 30.0)  # above pick/place; down approach is only reachable low on the SO-101
+YAWS = (90.0, 45.0, 135.0, 0.0, 180.0)
+
+SKILLS = [
+    RobotToolSpec(
+        name="pick_and_place",
+        description=(
+            "Move one object in ONE job: open gripper, hover above pick, descend, close, lift, hover above place, "
+            "descend, open, lift. Positions in mm, base frame (+X forward, +Y left, +Z up); z = height of the grasp "
+            "point (about half the object's height, min 15). Targets are clamped to the reachable box and the best "
+            "reachable top-down jaw yaw is chosen automatically. Returns the job outcome; images follow."
+        ),
+        parameters_schema={
+            "type": "object",
+            "properties": {
+                "pick_mm": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "place_mm": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "approach": {"type": "string", "enum": ["down"], "default": "down"},
+                "jaw_yaw_degrees": {"type": "number", "description": "Optional preferred jaw yaw; default 90."},
+            },
+            "required": ["pick_mm", "place_mm"],
+            "additionalProperties": False,
+        },
+    ),
+    RobotToolSpec(
+        name="look_survey",
+        description="Sweep the wrist camera left, centre, right over the table in one job and return the three images.",
+        parameters_schema={"type": "object", "properties": {}, "additionalProperties": False},
+    ),
+]
+
+
+def clamp_mm(p) -> tuple[list[float], bool]:
+    x, y, z = (float(v) for v in p)
+    r = math.hypot(x, y) or 1.0
+    rc = min(max(r, SAFE_R_MM[0]), SAFE_R_MM[1])
+    zc = min(max(z, SAFE_Z_MM[0]), SAFE_Z_MM[1])
+    out = [round(x * rc / r, 1), round(y * rc / r, 1), round(zc, 1)]
+    return out, (abs(rc - r) > 0.5 or abs(zc - z) > 0.5)
+
+
 class CappedTools(AgentRobotTools):
-    """Clamp every run_job move to SPEED_CAP and record a compact step log."""
+    """Speed-capped RUA tools + two skills (pick_and_place, look_survey) + a compact step log."""
 
     steps: list[dict] | None = None
+    pan_offset_deg: float = 0.0
+    survey_camera: str | None = None
+
+    @property
+    def tools(self) -> list[RobotToolSpec]:
+        return [*super().tools, *SKILLS]
+
+    async def _preview(self, poses: list[dict]) -> list[bool]:
+        r = (await AgentRobotTools.execute(self, [RobotToolCall("skill-preview", "preview_pose", {"poses": poses})]))[0]
+        data = r.data if isinstance(r.data, dict) else json.loads(r.text)
+        return [bool(x.get("answer", {}).get("projection", {}).get("outcome", {}).get("within_tolerance")) for x in data["results"]]
+
+    async def _plan_pick_and_place(self, call: RobotToolCall) -> tuple[RobotToolCall | None, str]:
+        a = call.arguments if isinstance(call.arguments, dict) else {}
+        pick, c1 = clamp_mm(a["pick_mm"])
+        place, c2 = clamp_mm(a["place_mm"])
+        pref = a.get("jaw_yaw_degrees")
+        yaws = ([float(pref)] if isinstance(pref, (int, float)) else []) + [y for y in YAWS if y != pref]
+
+        def down(p, z, yaw):
+            return {"position_mm": [p[0], p[1], z], "orientation": {"approach": "down", "jaw_yaw_degrees": yaw}}
+
+        poses, index = [], []
+        for yaw in yaws:
+            for name, p in (("pick", pick), ("place", place)):
+                for h in (0.0, *HOVERS_MM):
+                    index.append((yaw, name, h))
+                    poses.append({"pose": down(p, p[2] + h, yaw)})
+        ok = dict(zip(index, await self._preview(poses)))
+        for yaw in yaws:
+            if ok[(yaw, "pick", 0.0)] and ok[(yaw, "place", 0.0)]:
+                break
+        else:
+            return None, f"pick {pick} or place {place} is not reachable top-down at any jaw yaw; move the target nearer (r 120-270 mm, low z)"
+
+        def hover(name, p):
+            for h in HOVERS_MM:
+                if ok[(yaw, name, h)]:
+                    return {"goal": down(p, p[2] + h, yaw)}, h
+            return {"goal": {"position_mm": [p[0], p[1], p[2] + HOVERS_MM[0]]}}, -HOVERS_MM[0]  # free orientation
+
+        hp, hpz = hover("pick", pick)
+        hq, hqz = hover("place", place)
+        steps = [
+            {"gripper_opening": 1.0},
+            hp,
+            {"goal": down(pick, pick[2], yaw)},
+            {"gripper_opening": 0.0},
+            hp,
+            hq,
+            {"goal": down(place, place[2], yaw)},
+            {"gripper_opening": 1.0},
+            hq,
+        ]
+        note = (
+            f"pick_and_place plan: pick {pick} place {place} mm, jaw yaw {yaw:.0f}, hover +{abs(hpz):.0f}/+{abs(hqz):.0f} mm"
+            + (" (free-orientation hover)" if min(hpz, hqz) < 0 else "")
+            + (" [targets clamped to reachable box]" if (c1 or c2) else "")
+        )
+        job = RobotToolCall(call.call_id, "run_job", _cap_speed({"purpose": "pick and place", "steps": steps}))
+        return job, note
+
+    async def _look_survey(self, call: RobotToolCall) -> RobotToolResult:
+        cams: dict[str, bytes] = {}
+        arm = self.server.arm(self.arm)
+        for label, d in zip(("left", "centre", "right"), SURVEY_PANS):
+            j = [HOME_J[0] + self.pan_offset_deg + d, *HOME_J[1:]]
+            await arm.run_job([JobMove(goal=JobJointsGoal(joints=[math.radians(v) for v in j]), max_joint_speed=SPEED_CAP)], purpose=f"survey {label}")
+            if self.survey_camera:
+                try:
+                    cams[f"survey_{label}"] = (await self.server.camera_jpeg(self.survey_camera)).jpeg
+                except Exception as e:  # flaky cloud camera: keep going
+                    cams.pop(f"survey_{label}", None)
+                    print(f"survey camera {label}: {e}", file=sys.stderr)
+        text = f"Survey done ({', '.join(cams) or 'no images: camera unavailable'}). The arm now looks right of centre."
+        return RobotToolResult(call, text, is_error=not cams, data={"survey": list(cams)}, cameras=cams)
 
     async def execute(self, calls: Sequence[RobotToolCall], wrap=None, *, expected_revision=None, expected_revisions=None):
-        capped = [replace(c, arguments=_cap_speed(c.arguments)) if c.name == "run_job" else c for c in calls]
         t = time.perf_counter()
-        results = await super().execute(capped, wrap, expected_revision=expected_revision, expected_revisions=expected_revisions)
+        if not any(c.name in ("pick_and_place", "look_survey") for c in calls):
+            capped = [replace(c, arguments=_cap_speed(c.arguments)) if c.name == "run_job" else c for c in calls]
+            results = await super().execute(capped, wrap, expected_revision=expected_revision, expected_revisions=expected_revisions)
+        else:
+            results = []
+            for c in calls:  # skills run one at a time, in call order
+                if c.name == "look_survey":
+                    results.append(await self._look_survey(c))
+                elif c.name == "pick_and_place":
+                    try:
+                        job, note = await self._plan_pick_and_place(c)
+                    except Exception as e:
+                        job, note = None, f"pick_and_place arguments invalid: {e}"
+                    if job is None:
+                        results.append(RobotToolResult(c, note, is_error=True, data=note))
+                        continue
+                    r = (await super().execute([job], wrap))[0]
+                    results.append(replace(r, call=c, text=f"{note}\n{r.text}"))
+                else:
+                    c2 = replace(c, arguments=_cap_speed(c.arguments)) if c.name == "run_job" else c
+                    results.extend(await super().execute([c2], wrap))
         ms = (time.perf_counter() - t) * 1000
         if self.steps is not None:
             for r in results:
@@ -157,12 +302,28 @@ async def run_task(client, arm: str, cameras: list[str], instruction: str, *, pa
         )
         robot.task = lifecycle
         robot.steps = steps
+        robot.pan_offset_deg = pan_offset_deg
+        robot.survey_camera = next((c for c in cameras if "wrist" in c), cameras[0] if cameras else None)
+
+        async def prefetch_survey_pose():
+            """Move to the survey pose (wrist camera on the table) while the FIRST model call runs."""
+            t = time.perf_counter()
+            j = [HOME_J[0] + pan_offset_deg, *HOME_J[1:]]
+            try:
+                await client.arm(arm).run_job([JobMove(goal=JobJointsGoal(joints=[math.radians(v) for v in j]), max_joint_speed=SPEED_CAP)], purpose="survey pose")
+            except Exception as e:
+                print(f"survey prefetch: {e}", file=sys.stderr)
+            steps.append({"tool": "prefetch_survey_pose", "ms": round((time.perf_counter() - t) * 1000)})
+
+        t_pre = time.perf_counter()
+        context = await robot.context()
+        steps.append({"tool": "setup", "ms": round((time.perf_counter() - t_pre) * 1000)})
+        prefetch: asyncio.Task | None = None
         instructions = (
             safety_prompt(handoff, pan_offset_deg)
-            + " Use the robot tools with Cartesian targets and gripper actions. Pose targets are in the server world "
-            "frame. Preview answers feasibility without moving. The loop supplies arm state and camera images after "
-            "action batches. Use task_progress for your plan. Call finish alone to report the outcome. "
-            "Robot context: " + json.dumps(await robot.context())
+            + " Pose targets are in the server world frame (mm in tool arguments). The loop supplies arm state and camera "
+            "images after every action batch. Call finish alone to report the outcome. "
+            "Robot context: " + json.dumps(context)
         )
         tools = OpenAIRobotTools(robot)
         pending = [{"role": "user", "content": instruction}]
@@ -176,6 +337,10 @@ async def run_task(client, arm: str, cameras: list[str], instruction: str, *, pa
                     obs = await tools.observe(wait_for_recovery=False)
                     pending.append(obs.message)
                     revisions = obs.revisions
+                if turns == 1 and PREFETCH:
+                    # Arm rests at the survey pose after gestures, so turn-1 images usually already show the
+                    # table; the move only re-centres it and overlaps the first model call (no added latency).
+                    prefetch = asyncio.create_task(prefetch_survey_pose())
                 t = time.perf_counter()
                 response = await oai.responses.create(
                     model=MODEL,
@@ -191,6 +356,14 @@ async def run_task(client, arm: str, cameras: list[str], instruction: str, *, pa
                 if response.status != "completed":
                     raise RuntimeError(f"OpenAI response {response.status}: {response.incomplete_details or response.error}")
                 steps.append({"tool": "model", "turn": turns, "ms": model_ms, "calls": [c.name for c in tools.tool_calls(response)]})
+                if prefetch is not None:
+                    t_wait = time.perf_counter()
+                    await prefetch  # never run model tools while our own prefetch move holds the arm
+                    prefetch = None
+                    steps.append({"tool": "prefetch_wait_after_model", "ms": round((time.perf_counter() - t_wait) * 1000)})
+                    # Our own move changed the arm; the targets the model chose are base-frame, not pose-relative.
+                    st = await client.arm(arm).state()
+                    revisions = {**(revisions or {}), arm: st.revision}
                 turn = await tools.execute(response, expected_revisions=revisions, include_model_output=False)
                 prev_id = response.id
                 pending = turn.messages
