@@ -99,7 +99,7 @@ The suite uses a disposable database. It exercises repeated requests, interrupti
 
 ## Meet the team
 
-Four entrepreneurial students exploring Singapore’s tech and startup scene brought together robotics, computer vision, conversational AI and product design to build Clamp Cue and Clamp.
+Four entrepreneurial students (and one fresh grad) exploring Singapore’s tech and startup scene brought together robotics, computer vision, conversational AI and product design to build Clamp Cue and Clamp.
 
 [Felix](https://www.linkedin.com/in/felixisaac/) · [Michael](https://www.linkedin.com/in/michael-chew-wei-tai/) · [Mabel](https://www.linkedin.com/in/maybelsan/) · [John](https://www.linkedin.com/in/jjy-tan/)
 
