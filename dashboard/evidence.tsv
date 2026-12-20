@@ -8,3 +8,9 @@ Repeat after reload	VERIFIED	2026-12-20 SGT • MED_A ALLOW 11:13:47 • logged 
 Negative controls	VERIFIED	Browser X BLOCK, B forbidden BLOCK, typed log A rejected, Bring me B allowed. No console errors during connected sequence.
 Voice audio	NOT VERIFIED	Typed path tested. No microphone recording or speech playback test.
 Hardware and model	NOT VERIFIED	Simulation API only. No live OpenAI call, RUA job or motion attempted.
+Server timeout	VERIFIED	Paused only the local simulation for 22 s. All mode and prop controls disabled. Same seven events and original INTERVENE after recovery. Zero browser console errors or warnings.
+Cloud schema	VERIFIED	2026-12-20 • public.episodic_memory, public.safety_rules, public.audit_logs • RLS on • anon and authenticated denied direct CRUD • service_role synthetic insert and readback passed in all three, rolled back with no matching rows remaining.
+Realtime	INCONCLUSIVE	Publication membership off for these tables. The console polls /api/state. No subscription tested.
+Runtime database	NOT VERIFIED	No server credential in the rehearsal. Page reload was tested. Process restart persistence is unproven.
+RUA inventory	NOT VERIFIED	Authenticated project showed one arm offline and zero cameras connected during the check. Do not use the sample robot ID without checking the assigned controller.
+Branch test	VERIFIED	env -u SUPABASE_URL -u SUPABASE_KEY uv run --frozen pytest -v • 7 passed

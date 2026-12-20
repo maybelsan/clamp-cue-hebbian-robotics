@@ -84,3 +84,34 @@ Use the hardware lines only for verified footage. Label time cuts and simulation
 **X** — Same desk. Same box. “Bring me A.” Five minutes later, a different answer. Then we try B. DéjàUndo explores what a robot should remember before it acts. Empty props only. Built at Hebbian Robotics × OpenAI Singapore. [public video URL]
 
 **Submission check** — team one-liner • LinkedIn post URL and X post URL with the video • public YouTube URL • [GitHub branch](https://github.com/maybelsan/hebbian-robotics-v1/tree/mabel/med-safety-arm). A private branch requires judge access. Replace placeholders and verify permissions before submission.
+
+## Field brief and handoff
+
+**What a deployment engineer adds** — Freeze file ownership, one writer for decisions and a counterexample before filming. A changed response to an identical scene plus a successful control request is more informative than a sequence of unrelated tricks.
+
+**Start from** the local AGENTS.md, actual server responses, timestamps, model inputs, original job traces and fixed-camera footage. Capture the props only with consent. Keep credentials, medical information and private frames out of Git.
+
+**Method** — Use the existing Python auditor as the test subject. Verify via pytest, browser controls, a reload, a real delay, an interrupted connection, database role checks and supervised hardware trials. Separate software, model, database and arm verdicts.
+
+**Independent evidence** — See [the test record](evidence.tsv). The actual observed times were 11:13:47 SGT for A allowed, 11:13:48 for confirmation and 11:19:00 for the refusal. Other requests intervened. A browser reload preserved the event. The database test used a separate transaction. A job trace and a separate camera observation are still needed to claim motion.
+
+**Rewritten build prompt**
+
+> Build one testable demonstration of memory on mabel/med-safety-arm. Preserve the AGENTS.md ownership split. In a fresh session, ask for empty box A, record one operator-confirmed use, return it to the same mark, reload and ask again five minutes later. Show the earlier timestamp and refusal. Allow independent B, block X and a forbidden destination, and pause on connection loss. Test both modes and flag any safety bypass. Prove each layer independently, including Supabase permissions, one OpenAI observation and a supervised Hebbian RUA outcome. Label unverified parts and give four builders a 60-second shot list and a 17:00 SGT submission checklist.
+
+### Cloud state at handoff
+
+Three project tables match the repository column definitions. In the same creation transaction the operator enabled RLS on all three, revoked all table privileges from PUBLIC, anon and authenticated, and granted SELECT and INSERT to service_role. The service role is privileged and must stay on a trusted server. No client policy, key distribution or Realtime subscription was added. The repository schema file alone does not reproduce the protections. Antigravity owns adding them to a versioned migration. Do not apply unprotected DDL to a new project.
+
+A synthetic test under the server role inserted one event, one rule and one decision with a unique marker. It checked each count, rolled back the subtransaction and checked for residual rows. The following read-only SQL repeats the permission check. Expect three rows with RLS true, both client grant checks false and backend read/write checks true.
+
+```sql
+select c.relname, c.relrowsecurity,
+  has_table_privilege('anon', c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE') as anon_access,
+  has_table_privilege('authenticated', c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE') as user_access,
+  has_table_privilege('service_role', c.oid, 'SELECT') as backend_read,
+  has_table_privilege('service_role', c.oid, 'INSERT') as backend_insert
+from pg_class c join pg_namespace n on n.oid = c.relnamespace
+where n.nspname = 'public' and c.relname in ('episodic_memory','safety_rules','audit_logs')
+order by c.relname;
+```
