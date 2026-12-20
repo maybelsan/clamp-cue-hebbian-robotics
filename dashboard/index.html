@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Gatekeep — Live Episodic Memory & Safety Audit</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0b0f17; color: #e5e7eb; margin: 0; padding: 24px; }
+    h1 { margin: 0 0 6px; font-size: 24px; }
+    .sub { color: #9ca3af; margin-bottom: 20px; font-size: 14px; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .card { background: #131a26; border: 1px solid #1f2937; border-radius: 12px; padding: 16px; }
+    .card h2 { margin-top: 0; font-size: 15px; color: #93c5fd; text-transform: uppercase; letter-spacing: .05em; }
+    .item { padding: 10px; border-radius: 8px; background: #0f1520; margin-bottom: 8px; border-left: 3px solid #3b82f6; font-size: 13px; }
+    .verdict-ALLOW { border-left-color: #10b981; }
+    .verdict-BLOCK, .verdict-INTERVENE { border-left-color: #ef4444; }
+    .badge { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: 700; margin-right: 6px; }
+    .ALLOW { background: #064e3b; color: #6ee7b7; }
+    .BLOCK, .INTERVENE { background: #7f1d1d; color: #fca5a5; }
+  </style>
+</head>
+<body>
+  <h1>Gatekeep — Episodic Memory & Safety Audit</h1>
+  <div class="sub">Deterministic Supabase Guardrail + Local OpenCV Token-Saver + Hebbian RUA</div>
+  <div class="grid">
+    <div class="card">
+      <h2>Episodic Memory</h2>
+      <div id="memory-list"></div>
+    </div>
+    <div class="card">
+      <h2>Active Rules (Negative Steering)</h2>
+      <div id="rules-list"></div>
+    </div>
+    <div class="card">
+      <h2>Safety Audit Trail</h2>
+      <div id="audit-list"></div>
+    </div>
+  </div>
+
+  <script type="module">
+    // Replace with your Supabase URL & anon key for live stage Realtime updates:
+    const SUPABASE_URL = "";
+    const SUPABASE_ANON_KEY = "";
+
+    const demoData = {
+      memory: [
+        { item_name: "A", action: "taken", location_note: "ACTIVE", summary: "User took MORNING DOSE (Prop A)" },
+        { item_name: "B", action: "hidden", location_note: "LOCKED", summary: "Judge hid Prop B under blue cloth" }
+      ],
+      rules: [
+        { rule_text: "Max 1 MORNING DOSE (Prop A) per session" },
+        { rule_text: "No PHONE in ACTIVE zone" },
+        { rule_text: "Never enter FORBIDDEN zone (hot red mug)" }
+      ],
+      audits: [
+        { verdict: "INTERVENE", target_item: "A", reason: "Overridden VLM repeat: Max 1 MORNING DOSE (count=1 >= max=1)", tokens_saved_by_gate: 18700 }
+      ]
+    };
+
+    function render(data) {
+      document.getElementById("memory-list").innerHTML = data.memory.map(m =>
+        `<div class="item"><b>${m.item_name}</b> (${m.action}) — ${m.summary}</div>`
+      ).join("");
+      document.getElementById("rules-list").innerHTML = data.rules.map(r =>
+        `<div class="item">${r.rule_text}</div>`
+      ).join("");
+      document.getElementById("audit-list").innerHTML = data.audits.map(a =>
+        `<div class="item verdict-${a.verdict}"><span class="badge ${a.verdict}">${a.verdict}</span><b>${a.target_item}</b>: ${a.reason}<br><small>Tokens saved by local gate: ${a.tokens_saved_by_gate}</small></div>`
+      ).join("");
+    }
+
+    render(demoData);
+  </script>
+</body>
+</html>
