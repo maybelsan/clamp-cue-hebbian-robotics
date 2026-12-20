@@ -293,6 +293,87 @@ class Robot:
 
 ROBOT = Robot()
 
+ARMCAM = os.environ.get("ARMCAM", "cloud")  # cloud | sim | off
+CAM_NAMES = {"cloud": "host10_arm12_wrist", "sim": "sim_wrist"}
+CAM_MAX_AGE_S = 5.0
+
+
+class ArmCam:
+    """Latest arm-camera JPEG in memory, refreshed ~2 fps by one warm client.
+
+    cloud: a SEPARATE read-only client. It only calls camera_jpeg; it never connects to the
+    robot, enables, or moves anything (motion stays on the sim client above).
+    """
+
+    def __init__(self, source: str):
+        self.source = source
+        self.name = CAM_NAMES.get(source)
+        self.client: RuaClient | None = None
+        self.jpeg: bytes | None = None
+        self.t_frame = 0.0  # time.time() when the frame arrived
+        self.fetch_ms: list[float] = []
+        self.error: str | None = None
+
+    def _make_client(self):
+        if self.source == "cloud":
+            self.client = RuaClient(CLOUD_URL, robot=CLOUD_ROBOT, bearer_token=cloud_token())
+        else:
+            self.client = RuaClient(SIM_URL)
+
+    def stats(self) -> dict:
+        xs = sorted(self.fetch_ms[-40:])
+        return {
+            "source": self.source,
+            "camera": self.name,
+            "ok": self.jpeg is not None and time.time() - self.t_frame < CAM_MAX_AGE_S,
+            "age_ms": round((time.time() - self.t_frame) * 1000) if self.jpeg else None,
+            "fetch_ms_p50": round(xs[len(xs) // 2], 1) if xs else None,
+            "fetch_ms_max": round(xs[-1], 1) if xs else None,
+            "error": self.error,
+        }
+
+    async def run(self):
+        if self.name is None:
+            return
+        backoff = 0.5
+        while True:
+            t = time.perf_counter()
+            try:
+                if self.client is None:
+                    self._make_client()
+                frame = await self.client.camera_jpeg(self.name)
+                ms_ = (time.perf_counter() - t) * 1000
+                self.jpeg, self.t_frame, self.error = frame.jpeg, time.time(), None
+                self.fetch_ms.append(ms_)
+                del self.fetch_ms[:-200]
+                if len(self.fetch_ms) % 40 == 1:
+                    log.info("armcam %s: %s", self.source, self.stats())
+                backoff = 0.5
+                await asyncio.sleep(max(0.0, 0.5 - ms_ / 1000))  # ~2 fps
+            except Exception as e:
+                self.error = f"{type(e).__name__}: {str(e)[:160]}"
+                if getattr(e, "status", None) in (401, 403):
+                    self.client = None  # re-read the CLI token file on next try
+                log.warning("armcam %s fetch failed (retry in %.1fs): %s", self.source, backoff, self.error)
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2, 5.0)
+
+
+ARMCAM_LOOP = ArmCam(ARMCAM)
+
+
+def jpeg_response() -> bytes:
+    cam = ARMCAM_LOOP
+    if cam.jpeg is None or time.time() - cam.t_frame >= CAM_MAX_AGE_S:
+        return response(503, {"ok": False, "error": cam.error or f"no arm camera frame (ARMCAM={cam.source})"})
+    age = (time.time() - cam.t_frame) * 1000
+    head = (
+        f"HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: {len(cam.jpeg)}\r\n"
+        f"Cache-Control: no-store\r\nX-Frame-Age-Ms: {age:.0f}\r\nAccess-Control-Allow-Origin: *\r\n"
+        "Access-Control-Expose-Headers: X-Frame-Age-Ms\r\nConnection: keep-alive\r\n\r\n"
+    )
+    return head.encode() + cam.jpeg
+
 
 def response(status: int, body: dict) -> bytes:
     data = json.dumps(body).encode()
@@ -310,7 +391,9 @@ async def route(method: str, path: str, body: bytes) -> bytes:
     if method == "OPTIONS":
         return response(200, {"ok": True})
     if method == "GET" and path == "/health":
-        return response(200, {"ok": True, "target": TARGET, "warm": ROBOT.warm, "gestures": list(GESTURES)})
+        return response(200, {"ok": True, "target": TARGET, "warm": ROBOT.warm, "gestures": list(GESTURES), "armcam": ARMCAM_LOOP.stats()})
+    if method == "GET" and path == "/camera.jpg":
+        return jpeg_response()
     if method == "GET" and path == "/metrics":
         return response(200, {"last": ROBOT.last, "history": ROBOT.history[-20:]})
     if not ROBOT.warm:
@@ -368,6 +451,7 @@ async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
 async def main():
     server = await asyncio.start_server(handle, "127.0.0.1", PORT)
     log.info("listening on 127.0.0.1:%d target=%s (warming)", PORT, TARGET)
+    asyncio.create_task(ARMCAM_LOOP.run())
     await ROBOT.start()
     log.info("warm: %s", list(ROBOT.compiled))
     async with server:

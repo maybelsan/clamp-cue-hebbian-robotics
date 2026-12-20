@@ -88,6 +88,43 @@ export function look(x: number, y: number) {
   send();
 }
 
+// Arm camera frames: own keep-alive agent so frame polling never queues behind gestures.
+const cameraAgent = new http.Agent({
+  keepAlive: true,
+  keepAliveMsecs: 1000,
+  maxSockets: 2,
+  maxFreeSockets: 2,
+});
+export function cameraJpeg(timeoutMs = 1500): Promise<{ bytes: Buffer; frameAgeMs?: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        protocol: base.protocol,
+        hostname: base.hostname,
+        port: base.port,
+        path: '/camera.jpg',
+        method: 'GET',
+        agent: cameraAgent,
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('error', reject);
+        res.on('end', () => {
+          if ((res.statusCode || 500) >= 400) return reject(new Error(`HTTP ${res.statusCode}`));
+          const age = res.headers['x-frame-age-ms'];
+          resolve({ bytes: Buffer.concat(chunks), frameAgeMs: typeof age === 'string' ? age : undefined });
+        });
+      },
+    );
+    req.setNoDelay(true);
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', reject);
+    req.end();
+  });
+}
+
 export function stop() {
   return request('POST', '/stop', {}).catch(() => undefined);
 }

@@ -9,6 +9,7 @@ import { SampleError, publicError } from './errors.ts';
 import { LiveSession } from './session.ts';
 import { barks, director, latencyStats, tuning, waitForBarks } from './director.ts';
 import type { BuddyState } from './director.ts';
+import * as robot from './robotClient.ts';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { extname } from 'node:path';
@@ -174,6 +175,23 @@ export function createHttpApp(
       }
       if (!url.pathname.startsWith('/api/')) {
         fallback(req, res);
+        return;
+      }
+      // Arm camera proxy; a cache-busting query string is tolerated here.
+      if (req.method === 'GET' && url.pathname === '/api/armcam.jpg') {
+        let frame: Awaited<ReturnType<typeof robot.cameraJpeg>>;
+        try {
+          frame = await robot.cameraJpeg();
+        } catch {
+          throw new SampleError(503, 'armcam_unavailable', 'Robot camera is unavailable.');
+        }
+        res.writeHead(200, {
+          'Content-Type': 'image/jpeg',
+          'Content-Length': frame.bytes.length,
+          'Cache-Control': 'no-store',
+          ...(frame.frameAgeMs ? { 'X-Frame-Age-Ms': frame.frameAgeMs } : {}),
+        });
+        res.end(frame.bytes);
         return;
       }
       if (url.search) throw new SampleError(400, 'unexpected_query', 'Unexpected query parameters.');

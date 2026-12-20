@@ -20,9 +20,35 @@ const g = globalThis as unknown as {
 export const insertableStreams = Boolean(g.MediaStreamTrackProcessor && g.MediaStreamTrackGenerator);
 
 /** Composite layout. gpt-live resizes frames anyway; keep it small and cheap to encode. */
-export const COMPOSITE = { width: 1024, height: 384, fps: 2 } as const;
-const CAM = { x: 0, y: 0, w: 512, h: 384 };
-const SCR = { x: 512, y: 0, w: 512, h: 384 };
+// YOU (4:3) | SCREEN (16:9, double width so on-screen text stays legible) | CLAMP'S EYE (4:3)
+export const COMPOSITE = { width: 1536, height: 432, fps: 2 } as const;
+const CAM = { x: 0, y: 0, w: 384, h: 432 };
+const SCR = { x: 384, y: 0, w: 768, h: 432 };
+const ARM = { x: 1152, y: 0, w: 384, h: 432 };
+const ARM_URL = '/api/armcam.jpg';
+
+function label(
+  ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D,
+  text: string,
+  box: { x: number; y: number },
+) {
+  ctx.font = 'bold 20px system-ui, sans-serif';
+  const w = ctx.measureText(text).width + 16;
+  ctx.fillStyle = 'rgba(0,0,0,0.75)';
+  ctx.fillRect(box.x + 6, box.y + 6, w, 30);
+  ctx.fillStyle = '#fff';
+  ctx.fillText(text, box.x + 14, box.y + 28);
+}
+function placeholder(
+  ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D,
+  text: string,
+  box: { x: number; y: number; w: number; h: number },
+) {
+  ctx.fillStyle = '#9aa';
+  ctx.font = '20px system-ui, sans-serif';
+  const w = ctx.measureText(text).width;
+  ctx.fillText(text, box.x + (box.w - w) / 2, box.y + box.h / 2);
+}
 
 export type FrameSink = (frame: VideoFrame | HTMLVideoElement, now: number) => void;
 
@@ -132,6 +158,41 @@ export class Compositor {
   private stopScreenPump?: () => void;
   private screenVideo = document.createElement('video');
   screenTrack?: MediaStreamTrack;
+  // Arm wrist camera (polled JPEG via same-origin proxy), driven by the webcam frame pump
+  // so it keeps going when timers are throttled in a hidden tab.
+  private arm?: ImageBitmap;
+  private armPending = false;
+  private armLastFetch = 0;
+  private armLastOk = 0;
+  armOnline = false;
+
+  /** ms since the last good arm-cam frame (Infinity if none yet). */
+  armAgeMs(now = performance.now()) {
+    return this.armLastOk ? now - this.armLastOk : Infinity;
+  }
+
+  private pollArm(now: number) {
+    if (this.armPending || now - this.armLastFetch < 1000 / COMPOSITE.fps - 4) return;
+    this.armPending = true;
+    this.armLastFetch = now;
+    void fetch(ARM_URL, { cache: 'no-store', credentials: 'same-origin' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(String(response.status));
+        const bitmap = await createImageBitmap(await response.blob());
+        this.arm?.close();
+        this.arm = bitmap;
+        this.armOnline = true;
+        this.armLastOk = performance.now();
+      })
+      .catch(() => {
+        this.arm?.close();
+        this.arm = undefined;
+        this.armOnline = false;
+      })
+      .finally(() => {
+        this.armPending = false;
+      });
+  }
 
   constructor() {
     const make = (w: number, h: number) => {
@@ -164,17 +225,25 @@ export class Compositor {
     const { w, h } = sourceSize(src);
     if (!w || !h) return;
     this.lastDraw = now;
+    this.pollArm(now);
     const ctx = this.ctx;
     ctx.fillStyle = '#111';
     ctx.fillRect(0, 0, COMPOSITE.width, COMPOSITE.height);
     const r = fit(w, h, CAM);
     ctx.drawImage(src, r.x, r.y, r.w, r.h);
     if (this.hasScreen) ctx.drawImage(this.screenCanvas, SCR.x, SCR.y);
-    else {
-      ctx.fillStyle = '#9aa';
-      ctx.font = '20px system-ui';
-      ctx.fillText('screen not shared', SCR.x + 150, SCR.y + SCR.h / 2);
-    }
+    else placeholder(ctx, 'screen not shared', SCR);
+    if (this.arm) {
+      const a = fit(this.arm.width, this.arm.height, ARM);
+      ctx.drawImage(this.arm, a.x, a.y, a.w, a.h);
+    } else placeholder(ctx, 'arm cam offline', ARM);
+    // Panel separators + labels so the model knows which view is which.
+    ctx.fillStyle = '#333';
+    ctx.fillRect(SCR.x - 1, 0, 2, COMPOSITE.height);
+    ctx.fillRect(ARM.x - 1, 0, 2, COMPOSITE.height);
+    label(ctx, 'YOU', CAM);
+    label(ctx, 'SCREEN', SCR);
+    label(ctx, "CLAMP'S EYE", ARM);
     // Safety: never let one stuck write() stall the video forever.
     if (this.writing && now - this.writeStarted > 500) this.writing = false;
     if (this.writer && !this.writing && src instanceof VideoFrame) {

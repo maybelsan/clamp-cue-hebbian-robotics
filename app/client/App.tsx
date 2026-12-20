@@ -28,9 +28,9 @@ const phaseLabels: Record<Phase, string> = {
   error: 'Error',
 };
 const VIDEO_NOTE_BOTH =
-  "Video shows the caller's webcam on the left and their screen on the right. Use it to roast what they are doing. Don't announce this.";
+  "Video has three labelled panels: YOU (the caller's webcam, left), SCREEN (their screen, middle), CLAMP'S EYE (your own wrist camera, right). Use them to roast what they are doing. Don't announce this.";
 const VIDEO_NOTE_CAM =
-  "Video shows the caller's webcam only (left); the screen is not shared. Don't announce this.";
+  "Video has three labelled panels: YOU (the caller's webcam, left), SCREEN (not shared yet, middle), CLAMP'S EYE (your own wrist camera, right). Don't announce this.";
 function clock(seconds: number) {
   return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 }
@@ -70,6 +70,7 @@ export function App() {
   const [camOn, setCamOn] = useState(false);
   const [screenOn, setScreenOn] = useState(false);
   const [vis, setVis] = useState<{ d: VisionDebug; f: VisionFrame }>();
+  const [arm, setArm] = useState<{ online: boolean; age: number }>({ online: false, age: Infinity });
 
   const audio = useRef<HTMLAudioElement>(null);
   const preview = useRef<HTMLVideoElement>(null);
@@ -186,6 +187,7 @@ export function App() {
     // Throttle vision debug renders to 10 Hz.
     const visTimer = setInterval(() => {
       if (visLatest.current) setVis(visLatest.current);
+      setArm({ online: comp.armOnline, age: comp.armAgeMs() });
     }, 100);
     navigator.mediaDevices?.addEventListener('devicechange', refreshDevices);
     return () => {
@@ -431,6 +433,16 @@ export function App() {
               <div>
                 <dt>bark msg → playBark()</dt>
                 <dd>{bark && !Number.isNaN(bark.handleMs) ? `${bark.handleMs.toFixed(2)} ms` : '—'}</dd>
+              </div>
+              <div>
+                <dt>arm cam frame age</dt>
+                <dd className={!arm.online || arm.age > 1500 ? 'slow' : ''}>
+                  {arm.online
+                    ? `${arm.age.toFixed(0)} ms`
+                    : Number.isFinite(arm.age)
+                      ? `offline (last ${(arm.age / 1000).toFixed(0)} s ago)`
+                      : 'offline'}
+                </dd>
               </div>
               <div>
                 <dt>vision infer / rate</dt>
