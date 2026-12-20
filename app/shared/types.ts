@@ -5,6 +5,7 @@ export type ActivityStatus = 'running' | 'completed' | 'failed';
 export interface ConsoleConfig {
   csrf: string;
   configured: boolean;
+  deskMode?: boolean;
   model: string;
   backendModel: string;
   maxSessionSeconds: number;

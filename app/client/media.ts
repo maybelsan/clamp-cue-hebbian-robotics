@@ -118,7 +118,7 @@ export function pumpFrames(track: MediaStreamTrack, video: HTMLVideoElement, sin
         const { value, done } = await reader.read().catch(() => ({ value: undefined, done: true }));
         if (done || !value) break;
         try {
-          sink(value, performance.now());
+          if (!stopped) sink(value, performance.now());
         } finally {
           value.close();
         }
@@ -179,6 +179,7 @@ export class Compositor {
   // Arm wrist camera (polled JPEG via same-origin proxy), driven by the webcam frame pump
   // so it keeps going when timers are throttled in a hidden tab.
   private arm?: ImageBitmap;
+  private readonly lifetime = new AbortController();
   private armPending = false;
   private armLastFetch = 0;
   private armLastOk = 0;
@@ -208,10 +209,14 @@ export class Compositor {
     if (this.armPending || now - this.armLastFetch < 1000 / this.fps - 4) return;
     this.armPending = true;
     this.armLastFetch = now;
-    void fetch(ARM_URL, { cache: 'no-store', credentials: 'same-origin' })
+    void fetch(ARM_URL, { cache: 'no-store', credentials: 'same-origin', signal: this.lifetime.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(String(response.status));
         const bitmap = await createImageBitmap(await response.blob());
+        if (this.lifetime.signal.aborted) {
+          bitmap.close();
+          return;
+        }
         this.arm?.close();
         this.arm = bitmap;
         this.armOnline = true;
@@ -258,6 +263,7 @@ export class Compositor {
 
   /** Feed every webcam frame; draws + emits at most COMPOSITE.fps. */
   camFrame(src: VideoFrame | HTMLVideoElement, now: number) {
+    if (this.lifetime.signal.aborted) return;
     if (now - this.lastDraw < 1000 / this.fps - 4) return;
     const { w, h } = sourceSize(src);
     if (!w || !h) return;
@@ -339,12 +345,21 @@ export class Compositor {
       monitorTypeSurfaces: 'include',
     } as DisplayMediaStreamOptions);
     const [track] = stream.getVideoTracks();
-    if (!track) return false;
+    if (!track || this.lifetime.signal.aborted || track.readyState === 'ended') {
+      stream.getTracks().forEach((t) => t.stop());
+      return false;
+    }
     this.screenTrack = track;
     this.screenVideo.srcObject = stream;
     if (!insertableStreams) void this.screenVideo.play().catch(() => undefined);
-    this.stopScreenPump = pumpFrames(track, this.screenVideo, (f, now) => this.screenFrame(f, now));
+    try {
+      this.stopScreenPump = pumpFrames(track, this.screenVideo, (f, now) => this.screenFrame(f, now));
+    } catch (err) {
+      this.stopScreen();
+      throw err;
+    }
     track.addEventListener('ended', () => {
+      if (track !== this.screenTrack) return;
       this.stopScreen();
       onEnded();
     });
@@ -358,5 +373,20 @@ export class Compositor {
     this.screenTrack = undefined;
     this.screenVideo.srcObject = null;
     this.hasScreen = false;
+    this.screenCtx.clearRect(0, 0, SCR.w, SCR.h);
+    this.ctx.fillStyle = '#111';
+    this.ctx.fillRect(0, 0, COMPOSITE.width, COMPOSITE.height);
+    this.captureTrack?.requestFrame?.();
+  }
+
+  dispose() {
+    if (this.lifetime.signal.aborted) return;
+    this.lifetime.abort();
+    this.stopScreen();
+    this.track.stop();
+    void this.writer?.abort().catch(() => undefined);
+    this.arm?.close();
+    this.arm = undefined;
+    this.armOnline = false;
   }
 }

@@ -6,3 +6,5 @@
 - 12:15 SGT · Codex · Updated the local pin to ab1c196. The shared API matches the [Clamp] daily-count format in app/server/memory.ts and discards detail and bark text. Leave SUPABASE_URL and SUPABASE_KEY unset. One writer, no direct PostgREST access.
 
 - Codex · Combined Gatekeep desk and Clamp in `codex/gatekeep-submission`. Signed medication checks use the rehearsal round. 18 tests passed. The console returned BLOCK for X. Desktop helper off in desk mode. No hardware test.
+
+- Codex · codex/clamp-cue-workspace combines the operator previews, local opt-in distraction cues and rehearsal with the 60-second simulation. See docs/WORKSPACE.md. Live camera, model and real-arm verification remain separate.

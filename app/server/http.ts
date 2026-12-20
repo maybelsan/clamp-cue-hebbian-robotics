@@ -1,3 +1,4 @@
+import { createFocusHelper } from './signals.ts';
 import { isOperator } from './controllerAuth.ts';
 import http from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -98,6 +99,7 @@ export function createHttpApp(
     res.end('Not found');
   },
 ) {
+  const focusHelper = createFocusHelper();
   const owners = new Map<string, Owner>();
   const sessions = new Map<string, LiveSession>();
   let active: LiveSession | undefined;
@@ -257,6 +259,7 @@ export function createHttpApp(
         json(res, 200, {
           csrf: owner.csrf,
           configured: Boolean(settings.apiKey),
+          deskMode: process.env.GATEKEEP_DESK === '1',
           model: MODEL,
           backendModel: settings.backendModel,
           maxSessionSeconds: settings.maxSessionSeconds,
@@ -264,6 +267,10 @@ export function createHttpApp(
           instantConnect,
           nudgePath: tuning.nudgePath,
         });
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/api/focus-helper') {
+        json(res, 200, focusHelper.status(cookie(req)));
         return;
       }
       if (req.method !== 'POST') throw new SampleError(405, 'method_not_allowed', 'Method not allowed.');
@@ -278,6 +285,13 @@ export function createHttpApp(
           'Reload the page and try again.',
         );
       const payload = await body(req);
+      if (url.pathname === '/api/focus-helper') {
+        if (Object.keys(payload).length !== 1 || typeof payload.enabled !== 'boolean')
+          throw new SampleError(400, 'invalid_focus', 'Expected a single enabled flag.');
+        if (shuttingDown) throw new SampleError(503, 'closing', 'Console is closing.');
+        json(res, 200, focusHelper.set(id, payload.enabled));
+        return;
+      }
       if (url.pathname === '/api/sessions/close') {
         if (
           Object.keys(payload).join(',') !== 'operationId' ||
@@ -554,6 +568,7 @@ export function createHttpApp(
     server,
     async dispose() {
       shuttingDown = true;
+      focusHelper.close();
       clearInterval(gc);
       await Promise.all(
         [...sessions.values()].filter((s) => !s.isTerminal).map((s) => s.stop('Server shutting down')),

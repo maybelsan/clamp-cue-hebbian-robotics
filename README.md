@@ -10,7 +10,7 @@ We built Clamp Cue to help you get those minutes back. Clamp can give you a frie
 
 Built for the Hebbian Robotics × OpenAI Physical AI Hackathon in Singapore.
 
-[Play Clamp’s 20-second stare-down](https://clamp.johntan.blog/) · [Open Clamp Cue](#open-clamp-cue) · [Pitch deck](slides/index.html) · [Run the one-minute demo](integration/README.md) · [Explore the architecture](docs/HOW-IT-WORKS.md) · [Set up the SO-101](robot/README.md)
+[Play Clamp’s 20-second stare-down](https://clamp.johntan.blog/) · [Open Clamp Cue](#open-clamp-cue) · [Pitch deck](slides/index.html) · [Download the 60-second simulation](app/public/Clamp-Cue.mp4) · [Rehearsal guide](integration/README.md) · [Explore the architecture](docs/HOW-IT-WORKS.md) · [Set up the SO-101](robot/README.md)
 
 ## A workday with Clamp
 
@@ -51,10 +51,12 @@ python3 robot/controller_auth.py operator  # private terminal only, keep off the
 cd app && npm ci && npm run desk
 ```
 
-Open [Clamp Cue](http://127.0.0.1:3000/) in Chrome and sign in as `operator` with the password from the private terminal. The two views share one window.
+Open [Clamp Cue](http://127.0.0.1:3000/) in Chrome and sign in as `operator`. The [combined workspace](docs/WORKSPACE.md) keeps the live controls and simulated desk side by side. Choose **Watch 1 min** for the captioned simulation film.
 
-- **Desk rehearsal** loads the [local simulation](http://127.0.0.1:8081/). Use this for the one-minute demo.
-- **Live console** offers webcam cues, microphone conversation and optional screen sharing. Voice requires `OPENAI_API_KEY` in `app/.env` before startup. Shared media goes to OpenAI. The desk launch keeps the background desktop helper off and targets the simulator on port 8797. Leave the physical controller off.
+1. Choose **Focus → Focus for 25 min** in Desk memory. For an offline test, use **Open a video** in that panel.
+2. For real Mac activity cues, choose **Watch active app** and optionally **Speak reminders locally**. Switch to YouTube, Reddit or X in a supported browser for about seven seconds. Grant access to read browser titles if prompted. **Stop watching** ends the helper. It uses app and title matches, so it can mistake a work video for a distraction.
+3. **Share screen** previews a window independently. **Enable camera & mic** starts camera cues and checks the arm feed. **Wake Clamp** needs an OpenAI key in `app/.env` and sends conversation media to OpenAI. Use a clean demo window.
+4. Try **Box check**, **Ask Clamp**, **History** or **Lunch** while the previews stay mounted. The desk command targets simulator port 8797. The public game is separate.
 
 In desk mode, Clamp’s medication tools use the same local round as the rehearsal. Show A before confirming. A repeat, a wrong box or a restricted prop gets a reason. No rehearsal result authorizes movement. Voice reminders and live focus cues remain separate from the rehearsal timeline.
 
@@ -62,7 +64,7 @@ For the slides, open `slides/index.html` locally and use the arrow keys. The int
 
 ## Try the simulation
 
-In **Desk rehearsal**, choose **New round**, then **Ask for A** and **Focus for 25 min**. Use **Show A** and **Open a video** to stage the interruption. Wait about five seconds for the return cue. Show B, then show A again and choose **Yes, log A**. Reload, ask for A again and check **Shared memory**.
+In **Desk memory**, choose **New round**, then **Ask for A** and **Focus for 25 min**. Use **Show A** and **Open a video** to stage the interruption. Wait about five seconds for the return cue. Show B, then show A again and choose **Yes, log A**. Reload, ask for A again and check **Shared memory**.
 
 The first run needs network access to fetch dependencies and the SO-101 model. The local rehearsal uses PostgreSQL and simulated inputs. It needs no robot, webcam, microphone or cloud keys. The Python package retains the original memory prototype name, `deja_undo`.
 

@@ -42,6 +42,55 @@ let state,
   sound = false,
   recorder,
   stream;
+const consoleOrigin = "http://127.0.0.1:3000";
+const embedded = window.parent !== window && location.hash === "#embed=1";
+let previousCue = "";
+function syncCue(force = false) {
+  if (!embedded) return;
+  // Only local display copy and short event labels may leave this frame.
+  const code = (s) => typeof s === "string" && /^[a-z_]{1,40}$/i.test(s) ? s : "unknown";
+  const cue = {
+    type: "cue-state",
+    online,
+    logged: Boolean(state?.logged),
+    pending: Boolean(state?.pending),
+    focus: online && Date.parse(state?.focus) > Date.now(),
+    headline: el("title").textContent.slice(0, 80),
+    reason: el("explain").textContent.slice(0, 240),
+    events: (state?.events || []).slice(0, 5).map(({ action, verdict }) => ({
+      action: code(action), verdict: code(verdict),
+    })),
+  };
+  const key = JSON.stringify(cue);
+  if (!force && previousCue === key) return;
+  previousCue = key;
+  window.parent.postMessage(cue, consoleOrigin);
+}
+if (embedded) {
+  document.documentElement.classList.add("embedded");
+  const jump = (target) => {
+    if (!["check", "focusPanel", "events", "snacks", "askDesk"].includes(target)) return;
+    const panel = el(target);
+    panel.focus({ preventScroll: true });
+    panel.scrollIntoView({ block: "start" });
+  };
+  document.querySelectorAll(".jump a").forEach((a) => {
+    a.addEventListener("click", (event) => {
+      event.preventDefault();
+      jump(a.hash.slice(1));
+    });
+  });
+  window.addEventListener("message", ({ data, origin, source }) => {
+    if (origin !== consoleOrigin || source !== window.parent || !data) return;
+    if (data.type === "cue-sync") syncCue(true);
+    if (data.type === "cue-jump") jump(data.target);
+    if (data.type === "cue-signal" && ["down", "work", "video"].includes(data.signal)
+        && online && !busy && state?.bridge && !state.watch && !state.follow
+        && Date.parse(state.focus) > Date.now()) {
+      send("demo", { signal: data.signal });
+    }
+  });
+}
 const node = (tag, text, style = "") => {
   const item = document.createElement(tag);
   item.textContent = text;
@@ -298,6 +347,7 @@ async function refresh() {
     el("badge").textContent = "Offline";
   } finally {
     controls();
+    if (seq === poll) syncCue();
   }
 }
 async function act(fn) {
