@@ -124,4 +124,4 @@ def drift(jpeg: bytes) -> dict | None:
     dx = dx - r.shape[1] if dx > r.shape[1] // 2 else dx
     scale = Image.open(REF).size[0] / 320
     shift = float(np.hypot(dx, dy) * scale)
-    return {"shift_px": round(shift, 1), "peak": round(float(r.max()), 3), "moved": shift > 15 or r.max() < 0.05}
+    return {"shift_px": round(shift, 1), "peak": round(float(r.max()), 3), "moved": bool(shift > 15 or r.max() < 0.05)}

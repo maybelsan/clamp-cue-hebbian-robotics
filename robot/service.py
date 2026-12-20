@@ -101,6 +101,28 @@ def build_job(steps) -> Job:
     return Job(steps=out)
 
 
+SPOTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "spots.json")
+
+
+def load_spots(all_targets: bool = False) -> dict:
+    """spots.json = {"cloud": {NAME: spot}, "sim": {...}}: sim and real-arm spots never mix."""
+    try:
+        with open(SPOTS_FILE) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = {}
+    return data if all_targets else data.get(TARGET, {})
+
+
+def save_spot(name: str, spot: dict) -> None:
+    data = load_spots(all_targets=True)
+    data.setdefault(TARGET, {})[name] = spot
+    tmp = SPOTS_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=1, sort_keys=True)
+    os.replace(tmp, SPOTS_FILE)
+
+
 def cloud_token() -> str:
     path = os.path.expanduser("~/.config/rua/cloud-session.json")
     with open(path) as f:
@@ -538,6 +560,30 @@ class Robot:
         if self.run_id == run_id:
             self.run_id, self.run_kind = None, None
 
+    async def teach(self, name: str) -> tuple[int, dict]:
+        """Record the current MEASURED tool pose as a named spot (robot/spots.json)."""
+        import re
+
+        name = name.strip().upper()
+        if not re.fullmatch(r"[A-Z0-9_-]{1,32}", name):
+            return 400, {"ok": False, "error": "name must be 1-32 of A-Z 0-9 _ -"}
+        st = await self.client.arm(ARM).state()
+        tool = st.tool
+        o = tool.orientation
+        spot = {
+            "xyz_mm": [round(v * 1000.0, 1) for v in tool.position],
+            "approach": [round(v, 4) for v in o.approach],
+            "jaw_yaw_radians": round(o.jaw_yaw_radians, 4),
+            "joints_deg": [round(math.degrees(v), 1) for v in st.measured_joints],
+            "target": TARGET,
+            "arm": ARM,
+            "taught_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        save_spot(name, spot)
+        log.info("taught spot %s at %s mm (mode %s)", name, spot["xyz_mm"], st.mode)
+        warn = {} if str(getattr(st.mode, "value", st.mode)) == "holding" else {"warning": f"arm was {st.mode} while teaching"}
+        return 200, {"ok": True, "name": name, **spot, **warn}
+
     async def home(self) -> tuple[int, dict]:
         if self.run_kind == "task":
             return 409, {"ok": False, "error": "a task is running; POST /stop first"}
@@ -739,6 +785,11 @@ async def route(method: str, path: str, body: bytes) -> bytes:
             return response(code, out)
         if method == "GET" and path == "/nudge":
             return response(200, ROBOT.last_nudge)
+        if method == "POST" and path == "/teach":
+            code, out = await ROBOT.teach(str(payload.get("name") or ""))
+            return response(code, out)
+        if method == "GET" and path == "/spots":
+            return response(200, {"spots": load_spots(), "target": TARGET})
         if method == "POST" and path == "/home":
             code, out = await ROBOT.home()
             return response(code, out)

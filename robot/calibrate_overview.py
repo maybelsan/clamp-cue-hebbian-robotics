@@ -186,7 +186,13 @@ def fit(work: Path):
         "n_points": len(good),
         "created": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
+    xs_, ys_ = xy[:, 0], xy[:, 1]
+    out["grid_x_mm"] = [int(np.floor(xs_.min() / 50) * 50) - 50, int(np.ceil(xs_.max() / 50) * 50) + 50]
+    out["grid_y_mm"] = [int(np.floor(ys_.min() / 50) * 50) - 50, int(np.ceil(ys_.max() / 50) * 50) + 50]
     OUT.write_text(json.dumps(out, indent=1))
+    ref = work / "home.jpg"
+    if ref.exists():  # reference frame for drift checks; git-ignored (can show people)
+        (OUT.parent / "overview_ref.jpg").write_bytes(ref.read_bytes())
     print(json.dumps({k: v for k, v in out.items() if not k.startswith("H_")}))
     print("wrote", OUT)
 

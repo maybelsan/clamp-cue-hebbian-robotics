@@ -9,6 +9,7 @@ import asyncio
 import json
 import math
 import os
+import re
 import sys
 import time
 from collections.abc import Mapping, Sequence
@@ -26,6 +27,8 @@ from agent_quickstart import (  # noqa: E402  (RUA's reference agent loop pieces
 from hebbian_rua import RobotToolCall, RobotToolResult, RobotToolSpec, TaskOutcome, agent_task, filter_job_actions  # noqa: E402
 from hebbian_rua.client.contract.server_api import ArmMode, JobJointsGoal, JobMove  # noqa: E402
 from hebbian_rua.client.llm.openai import OpenAIRobotTools  # noqa: E402
+
+import overview_map as om  # noqa: E402  (robot/; no-op without robot/overview_calib.json)
 
 MODEL = os.environ.get("TASK_MODEL", "gpt-6.1-terra")
 MAX_TURNS = int(os.environ.get("TASK_MAX_TURNS", "16"))
@@ -49,6 +52,25 @@ def openai_key() -> str:
             if k.strip() == "OPENAI_API_KEY" and v.strip():
                 return v.strip().strip('"').strip("'")
     raise RuntimeError("OPENAI_API_KEY not found in app/.env")
+
+
+SPOTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "spots.json")
+# "pass me the box" & co. go straight to pick_and_place(PICK -> HANDOFF), no model turn.
+DIRECT_SPOTS = os.environ.get("TASK_DIRECT_SPOTS", "no") == "yes"
+DIRECT_FETCH = re.compile(r"\b(pass|hand|give|bring|fetch|get)\b.*\b(me|over|here|user|handoff)\b", re.I)
+DIRECT_RETURN = re.compile(r"\b(put|place|take|bring)\b.*\bback\b", re.I)
+
+
+def load_spots(pan_offset_deg: float = 0.0) -> dict[str, dict]:
+    """Taught spots for this target (robot/spots.json), plus a default HANDOFF if none was taught."""
+    try:
+        with open(SPOTS_FILE) as f:
+            spots = dict(json.load(f).get(os.environ.get("RUA_TARGET", "sim"), {}))
+    except (OSError, ValueError):
+        spots = {}
+    if "HANDOFF" not in spots:
+        spots["HANDOFF"] = {"xyz_mm": [v * 1000.0 for v in handoff_xyz(pan_offset_deg)], "default": True}
+    return spots
 
 
 def handoff_xyz(pan_offset_deg: float) -> list[float]:
@@ -108,10 +130,17 @@ SKILLS = [
             "properties": {
                 "pick_mm": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
                 "place_mm": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "pick_px": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
+                            "description": "Instead of pick_mm: the object's centre in OVERVIEW image pixels [u, v] (read the yellow ruler). Needs the calibrated overview."},
+                "place_px": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
+                             "description": "Instead of place_mm: the drop spot in OVERVIEW image pixels."},
+                "object_height_mm": {"type": "number", "description": "Object height, used with *_px/*_spot (grasp at half height)."},
+                "pick_spot": {"type": "string", "description": "Instead of pick_mm: a taught spot name, e.g. PICK."},
+                "place_spot": {"type": "string", "description": "Instead of place_mm: a taught spot name, e.g. HANDOFF."},
                 "approach": {"type": "string", "enum": ["down"], "default": "down"},
                 "jaw_yaw_degrees": {"type": "number", "description": "Optional preferred jaw yaw; default 90."},
             },
-            "required": ["pick_mm", "place_mm"],
+            "required": [],
             "additionalProperties": False,
         },
     ),
@@ -168,8 +197,30 @@ class CappedTools(AgentRobotTools):
 
     async def _plan_pick_and_place(self, call: RobotToolCall) -> tuple[RobotToolCall | None, str]:
         a = call.arguments if isinstance(call.arguments, dict) else {}
-        pick, c1 = clamp_mm(a["pick_mm"])
-        place, c2 = clamp_mm(a["place_mm"])
+        cal = om.load()
+        zg = max(15.0, float(a.get("object_height_mm") or 40.0) / 2)
+
+        spots = load_spots(self.pan_offset_deg)
+        pick_spot = spots.get(str(a.get("pick_spot") or "").upper())
+        if a.get("object_height_mm") is None and pick_spot and pick_spot["xyz_mm"][2] <= 60:
+            zg = max(15.0, pick_spot["xyz_mm"][2])  # PICK taught at grasp height: use it
+
+        def target(mm_key, px_key):
+            spot_key = mm_key.replace("_mm", "_spot")
+            if a.get(spot_key):
+                sp = spots.get(str(a[spot_key]).upper())
+                if sp is None:
+                    raise ValueError(f"unknown spot {a[spot_key]!r}; taught: {sorted(spots)}")
+                return [sp["xyz_mm"][0], sp["xyz_mm"][1], zg]  # spots give XY on the table; z = grasp height
+            if a.get(px_key) is not None:
+                if cal is None:
+                    raise ValueError(f"{px_key} needs the overview calibration; give {mm_key} instead")
+                x, y = om.px_to_mm(cal, *a[px_key][:2])
+                return [x, y, zg]
+            return a[mm_key]
+
+        pick, c1 = clamp_mm(target("pick_mm", "pick_px"))
+        place, c2 = clamp_mm(target("place_mm", "place_px"))
         pref = a.get("jaw_yaw_degrees")
         yaws = ([float(pref)] if isinstance(pref, (int, float)) else []) + [y for y in YAWS if y != pref]
 
@@ -347,6 +398,16 @@ async def run_task(client, arm: str, cameras: list[str], instruction: str, *, pa
                 print(f"survey prefetch: {e}", file=sys.stderr)
             steps.append({"tool": "prefetch_survey_pose", "ms": round((time.perf_counter() - t) * 1000)})
 
+        cal = om.load() if (om.load() or {}).get("camera") in cameras else None
+        drift = None
+        if cal is not None:
+            try:  # calibration is only valid while the overview camera has not moved
+                drift = om.drift((await client.camera_jpeg(cal["camera"])).jpeg)
+            except Exception as e:
+                drift = {"error": str(e)[:120]}
+            steps.append({"tool": "camera_drift", "result": drift, "ms": 0})
+            if drift and drift.get("moved"):
+                cal = None  # stale: fall back to mm estimates, and say so in the result
         t_pre = time.perf_counter()
         context = await robot.context()
         steps.append({"tool": "setup", "ms": round((time.perf_counter() - t_pre) * 1000)})
@@ -355,7 +416,14 @@ async def run_task(client, arm: str, cameras: list[str], instruction: str, *, pa
             safety_prompt(handoff, pan_offset_deg)
             + " Pose targets are in the server world frame (mm in tool arguments). The loop supplies arm state and camera "
             "images after every action batch. Call finish alone to report the outcome. "
-            "Robot context: " + json.dumps(context)
+            + (
+                f"The {cal['camera']} image is CALIBRATED: a yellow pixel ruler on its edges and a cyan robot grid "
+                "(labels are x,y in mm, 50 mm spacing). For pick_and_place PREFER pick_px/place_px: point at the "
+                "object's centre and the drop spot in that image's pixels, and give object_height_mm. "
+                if cal is not None
+                else ""
+            )
+            + "Robot context: " + json.dumps(context)
         )
         tools = OpenAIRobotTools(robot)
         pending = [{"role": "user", "content": instruction}]
@@ -367,6 +435,7 @@ async def run_task(client, arm: str, cameras: list[str], instruction: str, *, pa
                 turns += 1
                 if revisions is None or await robot.observation_is_stale(revisions):
                     obs = await tools.observe(wait_for_recovery=False)
+                    om.overlay_messages(cal, [obs.message])
                     pending.append(obs.message)
                     revisions = obs.revisions
                 if turns == 1 and PREFETCH:
@@ -398,7 +467,7 @@ async def run_task(client, arm: str, cameras: list[str], instruction: str, *, pa
                     revisions = {**(revisions or {}), arm: st.revision}
                 turn = await tools.execute(response, expected_revisions=revisions, include_model_output=False)
                 prev_id = response.id
-                pending = turn.messages
+                pending = om.overlay_messages(cal, list(turn.messages))
                 text_out = response.output_text or text_out
                 if robot.finish is not None:
                     finish = robot.finish
@@ -411,6 +480,9 @@ async def run_task(client, arm: str, cameras: list[str], instruction: str, *, pa
             lifecycle.detail = finish.reason
     run_ms = round((time.perf_counter() - t_start) * 1000)
     if finish is not None:
-        return {"ok": finish.outcome == "succeeded", "outcome": finish.outcome, "summary": finish.reason, "run_ms": run_ms, "turns": turns, "steps": steps}
+        out = {"ok": finish.outcome == "succeeded", "outcome": finish.outcome, "summary": finish.reason, "run_ms": run_ms, "turns": turns, "steps": steps}
+        if drift and drift.get("moved"):
+            out["warning"] = f"overview camera moved since calibration (shift {drift.get('shift_px')} px): pixel picks disabled, re-run calibrate_overview.py"
+        return out
     summary = text_out or ("turn limit reached" if turns >= MAX_TURNS else "stopped after a fault or uncertain outcome")
     return {"ok": False, "outcome": "unknown", "summary": summary[:400], "run_ms": run_ms, "turns": turns, "steps": steps}
