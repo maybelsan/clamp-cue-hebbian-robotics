@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gatekeep — Pitch Deck</title>
+  <style>
+    :root {
+      --bg: #fafafa;
+      --surface: #ffffff;
+      --surface-subtle: #f4f4f5;
+      --ink: #09090b;
+      --muted: #71717a;
+      --border: #e4e4e7;
+      --accent: #18181b;
+      --green-bg: #ecfdf5;
+      --green-ink: #047857;
+      --red-bg: #fef2f2;
+      --red-ink: #b91c1c;
+      --amber-bg: #fffbeb;
+      --amber-ink: #b45309;
+    }
+    html.dark {
+      --bg: #09090b;
+      --surface: #111113;
+      --surface-subtle: #18181b;
+      --ink: #fafafa;
+      --muted: #a1a1aa;
+      --border: #27272a;
+      --accent: #fafafa;
+      --green-bg: #052e16;
+      --green-ink: #6ee7b7;
+      --red-bg: #450a0a;
+      --red-ink: #fca5a5;
+      --amber-bg: #451a03;
+      --amber-ink: #fcd34d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: background 180ms ease, color 180ms ease;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .progress {
+      height: 2px;
+      background: var(--border);
+      width: 100%;
+    }
+    .progress-fill {
+      height: 100%;
+      background: var(--ink);
+      transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 16px 32px;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .brand { font-weight: 600; color: var(--ink); letter-spacing: -0.02em; }
+    .controls { display: flex; gap: 8px; align-items: center; }
+    button {
+      font: inherit;
+      background: var(--surface);
+      color: var(--ink);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: transform 100ms ease, border-color 140ms ease, background 140ms ease;
+    }
+    button:hover { border-color: var(--muted); }
+    button:active { transform: scale(0.98); }
+    main {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 32px 48px;
+    }
+    .slide {
+      display: none;
+      width: 100%;
+      max-width: 1040px;
+      animation: fadeUp 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .slide.active { display: block; }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .eyebrow {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin-bottom: 12px;
+    }
+    h1 {
+      font-size: clamp(34px, 4.4vw, 56px);
+      line-height: 1.06;
+      letter-spacing: -0.035em;
+      font-weight: 650;
+      margin: 0 0 18px;
+    }
+    .lead {
+      font-size: 19px;
+      line-height: 1.5;
+      color: var(--muted);
+      max-width: 680px;
+      margin: 0 0 32px;
+    }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      transition: border-color 150ms ease, background 150ms ease;
+    }
+    .card.interactive { cursor: pointer; }
+    .card.interactive:hover { border-color: var(--muted); }
+    .card.selected { border-color: var(--ink); background: var(--surface-subtle); }
+    .card-title { font-size: 15px; font-weight: 600; margin: 8px 0 6px; letter-spacing: -0.01em; }
+    .card-body { font-size: 14px; line-height: 1.5; color: var(--muted); margin: 0; }
+    .pill {
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+    }
+    .pill-allow { background: var(--green-bg); color: var(--green-ink); }
+    .pill-block { background: var(--red-bg); color: var(--red-ink); }
+    .pill-intervene { background: var(--amber-bg); color: var(--amber-ink); }
+    .zone-box {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+      text-align: center;
+      background: var(--surface);
+    }
+    .table-row {
+      display: grid;
+      grid-template-columns: 1fr 1.2fr;
+      gap: 16px;
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+      font-size: 15px;
+    }
+    .table-row:last-child { border-bottom: none; }
+    .stat { font-size: 40px; font-weight: 650; letter-spacing: -0.04em; margin-bottom: 6px; }
+    footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 14px 32px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .dots { display: flex; gap: 6px; }
+    .dot {
+      width: 18px;
+      height: 4px;
+      border-radius: 2px;
+      background: var(--border);
+      cursor: pointer;
+      transition: background 150ms ease, width 150ms ease;
+    }
+    .dot.active { background: var(--ink); width: 28px; }
+  </style>
+</head>
+<body>
+  <div class="progress"><div class="progress-fill" id="progress-fill"></div></div>
+  <header>
+    <div class="brand">Gatekeep <span class="mono" style="color:var(--muted); font-weight:400;">/ host11-robot12</span></div>
+    <div class="controls">
+      <button onclick="prev()">← Prev</button>
+      <button onclick="next()">Next →</button>
+      <button onclick="toggleTheme()" id="theme-btn">Dark</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- SLIDE 1: HOOK & TEAM -->
+    <section class="slide active" data-title="Hook & Team">
+      <div class="eyebrow mono">01 / Hook &amp; Team</div>
+      <h1>Robots today have amnesia—and zero guardrails.</h1>
+      <p class="lead">Gatekeep gives any RUA arm episodic memory in Supabase and deterministic physical intervention before a mistake happens.</p>
+      <div class="grid-3" style="margin-bottom: 20px;">
+        <div class="zone-box">
+          <div class="mono" style="font-size:12px; color:var(--muted);">ZONE 01</div>
+          <div class="card-title">ACTIVE</div>
+          <div class="card-body">KAYA_TOAST · MED_A · MED_B</div>
+        </div>
+        <div class="zone-box">
+          <div class="mono" style="font-size:12px; color:var(--muted);">ZONE 02</div>
+          <div class="card-title">LOCKED / FAR</div>
+          <div class="card-body">PHONE · Repeat Dose · ALLERGY_X</div>
+        </div>
+        <div class="zone-box">
+          <div class="mono" style="font-size:12px; color:var(--muted);">ZONE 03</div>
+          <div class="card-title">FORBIDDEN</div>
+          <div class="card-body">Hot Red Mug (Negative Steering)</div>
+        </div>
+      </div>
+      <div class="mono" style="font-size:12px; color:var(--muted);">Health-Tech + AI Builders · Singapore · Hebbian RUA × OpenAI × Supabase</div>
+    </section>
+
+    <!-- SLIDE 2: SINGAPOREAN MORNING (INTERACTIVE) -->
+    <section class="slide" data-title="Problem">
+      <div class="eyebrow mono">02 / The Problem · Click a timestamp</div>
+      <h1>08:30 Kaya toast. 08:42 TikTok. 09:00 Meds.</h1>
+      <p class="lead">Everyday life is stateful. A stateless VLM only sees the current frame—so it misses context, distraction, and repeat doses.</p>
+      <div class="grid-3">
+        <div class="card interactive selected" onclick="selectMorning(0, this)">
+          <span class="mono" style="font-size:12px; color:var(--muted);">08:30</span>
+          <div class="card-title">Hands-Free Kaya Toast</div>
+          <p class="card-body">Remote workers &amp; people with disabilities need safe, signal-gated assistance without touching the keyboard.</p>
+        </div>
+        <div class="card interactive" onclick="selectMorning(1, this)">
+          <span class="mono" style="font-size:12px; color:var(--muted);">08:42</span>
+          <div class="card-title">TikTok Doomscroll</div>
+          <p class="card-body">One glance at <span class="mono">PHONE</span> derails flow. A passive robot just watches you scroll.</p>
+        </div>
+        <div class="card interactive" onclick="selectMorning(2, this)">
+          <span class="mono" style="font-size:12px; color:var(--muted);">09:00</span>
+          <div class="card-title">Double-Dose Risk</div>
+          <p class="card-body">Forgetful VLMs don’t remember you already took <span class="mono">MED_A</span> 10 minutes ago.</p>
+        </div>
+      </div>
+      <div class="card" style="margin-top:16px; background:var(--surface-subtle);">
+        <span class="mono" style="font-size:11px; color:var(--muted);">GATEKEEP RESPONSE</span>
+        <div id="morning-detail" style="margin-top:6px; font-size:15px; font-weight:500;">
+          0.6s mouth-open signal confirmed → Arm opens taped box, dips kaya toast, hovers safely at X_max = 310mm.
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 3: SOLUTION (1:1 MAP) -->
+    <section class="slide" data-title="Solution">
+      <div class="eyebrow mono">03 / Solution · Separation of Duties</div>
+      <h1>Three layers between a hallucination and your face.</h1>
+      <div class="card" style="padding:0; overflow:hidden; margin-top:24px;">
+        <div class="table-row" style="background:var(--surface-subtle); font-size:12px; color:var(--muted);" class="mono">
+          <div class="mono">FAILURE MODE</div>
+          <div class="mono">GATEKEEP GUARDRAIL</div>
+        </div>
+        <div class="table-row">
+          <div>Token-burning 1.5s VLM polling</div>
+          <div><b>Zero-token local edge gate:</b> OpenCV zone differencing + MediaPipe <span class="mono">0.6s</span> mouth-open debounce</div>
+        </div>
+        <div class="table-row">
+          <div>VLM amnesia &amp; repeat-dose hallucinations</div>
+          <div><b>Supabase Episodic Memory + <span class="mono">SafetyAuditor</span>:</b> deterministic <span class="mono">ALLOW · BLOCK · INTERVENE</span></div>
+        </div>
+        <div class="table-row">
+          <div>Unsafe open-loop motion near face</div>
+          <div><b><span class="mono">WorkspaceEnvelope</span>:</b> hard-clamped <span class="mono">X_max = 310mm</span>, final approach <span class="mono">&lt;= 12 deg/s</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 4: INTERACTIVE LIVE DEMO -->
+    <section class="slide" data-title="Live Demo">
+      <div class="eyebrow mono">04 / Interactive Demo · Click a stage prompt</div>
+      <h1>Live on host11-robot12. Try to trick it.</h1>
+      <div class="grid-3" style="margin-bottom:16px;">
+        <button class="card interactive selected" style="text-align:left;" onclick="simDemo(0, this)">
+          <span class="pill pill-allow mono">ALLOW</span>
+          <div class="card-title">“I want kaya toast”</div>
+          <p class="card-body">0.6s mouth-open signal → 5-stage box open + kaya dip + safe hover.</p>
+        </button>
+        <button class="card interactive" style="text-align:left;" onclick="simDemo(1, this)">
+          <span class="pill pill-block mono">BLOCK</span>
+          <div class="card-title">Drop PHONE in ACTIVE</div>
+          <p class="card-body">TikTok trap → sassy TTS roast + arm sweeps phone to LOCKED.</p>
+        </button>
+        <button class="card interactive" style="text-align:left;" onclick="simDemo(2, this)">
+          <span class="pill pill-intervene mono">INTERVENE</span>
+          <div class="card-title">Judge asks for 2nd MED_A</div>
+          <p class="card-body">VLM proposes deliver → SafetyAuditor overrides to BLOCK_ITEM.</p>
+        </button>
+      </div>
+      <div class="card" id="demo-console" style="background:var(--surface-subtle);">
+        <div class="mono" style="font-size:12px; color:var(--muted);">AUDIT_LOGS · SUPABASE REALTIME PREVIEW</div>
+        <div id="demo-output" class="mono" style="margin-top:8px; font-size:14px; line-height:1.6;">
+          verdict: ALLOW | action: kaya_dip_and_feed | target: KAYA_TOAST<br/>
+          trajectory: HOOK_LID_LIP → LIFT_AND_FOLD_LID → PICK_TOAST → DIP_KAYA_SAUCE → CONTROLLED_FEED_HOVER(310mm)
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 5: MARKET & LONGEVITY -->
+    <section class="slide" data-title="Market">
+      <div class="eyebrow mono">05 / Market &amp; Healthy Longevity</div>
+      <h1>From Singapore desk buddy to $100B+ home care.</h1>
+      <p class="lead">Today it stops TikTok doomscrolling over kaya toast. Tomorrow, the exact same stateful guardrail keeps seniors and people with disabilities safe at home.</p>
+      <div class="grid-2">
+        <div class="card">
+          <div class="mono" style="font-size:12px; color:var(--muted);">NOW · REMOTE WORKERS</div>
+          <div class="card-title">Focus &amp; Hands-Free Fuel</div>
+          <p class="card-body">2M+ knowledge workers in SG/APAC juggling screens, snacks, and daily supplements.</p>
+        </div>
+        <div class="card">
+          <div class="mono" style="font-size:12px; color:var(--muted);">NEXT · AGING-IN-PLACE</div>
+          <div class="card-title">24/7 Caregiver Connection</div>
+          <p class="card-body">2% of population manages chronic care. RUA + \$150 SO-101 + Supabase keeps family caregivers in the loop without hovering.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 6: TRACTION & PROOF -->
+    <section class="slide" data-title="Traction">
+      <div class="eyebrow mono">06 / Traction &amp; Verification</div>
+      <h1>Built in 6 hours. 12/12 safety invariants verified.</h1>
+      <div class="grid-3" style="margin-top:24px;">
+        <div class="card">
+          <div class="stat mono">~90%</div>
+          <div class="card-title">Vision Tokens Saved</div>
+          <p class="card-body">Local OpenCV zone gate + 0.6s MediaPipe debounce filter idle frames at zero cloud cost.</p>
+        </div>
+        <div class="card">
+          <div class="stat mono">12/12</div>
+          <div class="card-title">Pytest Guardrails Passing</div>
+          <p class="card-body">Verified allergy blocks, double-dose overrides, HTTP API contract, and 310mm envelope clamping.</p>
+        </div>
+        <div class="card">
+          <div class="stat mono">100%</div>
+          <div class="card-title">Live Physical Stack</div>
+          <p class="card-body">Running end-to-end on Hebbian RUA (<span class="mono">host11-robot12</span>), OpenAI, and Supabase.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="mono">Use ← / → keys to navigate</div>
+    <div class="dots" id="dots"></div>
+    <div class="mono" id="counter">1 / 6</div>
+  </footer>
+
+  <script>
+    const slides = [...document.querySelectorAll(".slide")];
+    const dotsEl = document.getElementById("dots");
+    const counterEl = document.getElementById("counter");
+    const fillEl = document.getElementById("progress-fill");
+    let idx = 0;
+
+    slides.forEach((_, i) => {
+      const d = document.createElement("div");
+      d.className = "dot" + (i === 0 ? " active" : "");
+      d.onclick = () => go(i);
+      dotsEl.appendChild(d);
+    });
+
+    function go(n) {
+      idx = Math.max(0, Math.min(slides.length - 1, n));
+      slides.forEach((s, i) => s.classList.toggle("active", i === idx));
+      [...dotsEl.children].forEach((d, i) => d.classList.toggle("active", i === idx));
+      counterEl.textContent = `${idx + 1} / ${slides.length}`;
+      fillEl.style.width = `${((idx + 1) / slides.length) * 100}%`;
+    }
+    window.next = () => go(idx + 1);
+    window.prev = () => go(idx - 1);
+    window.toggleTheme = () => {
+      const dark = document.documentElement.classList.toggle("dark");
+      document.getElementById("theme-btn").textContent = dark ? "Light" : "Dark";
+    };
+
+    const morningLines = [
+      "0.6s mouth-open signal confirmed → Arm opens taped box, dips kaya toast, hovers safely at X_max = 310mm.",
+      "PHONE detected in ACTIVE → TTS: 'Put the phone down. Lock in!' → Arm sweeps phone into LOCKED zone.",
+      "MED_A count=1/1 in Supabase → SafetyAuditor overrides VLM → Arm moves MED_A to LOCKED & logs audit."
+    ];
+    window.selectMorning = (i, el) => {
+      el.parentElement.querySelectorAll(".card").forEach(c => c.classList.remove("selected"));
+      el.classList.add("selected");
+      document.getElementById("morning-detail").textContent = morningLines[i];
+    };
+
+    const demoLines = [
+      "verdict: ALLOW | action: kaya_dip_and_feed | target: KAYA_TOAST<br/>trajectory: HOOK_LID_LIP → LIFT_AND_FOLD_LID → PICK_TOAST → DIP_KAYA_SAUCE → CONTROLLED_FEED_HOVER(310mm)",
+      "verdict: BLOCK | action: block_item | target: PHONE<br/>tts: 'Put the PHONE down. Lock in!' | rule: No PHONE in ACTIVE zone",
+      "verdict: INTERVENE | proposed: deliver_item → executed: block_item | target: MED_A<br/>reason: Overridden VLM repeat: Max 1 MORNING DOSE (count=1 >= max=1)"
+    ];
+    window.simDemo = (i, el) => {
+      el.parentElement.querySelectorAll(".card").forEach(c => c.classList.remove("selected"));
+      el.classList.add("selected");
+      document.getElementById("demo-output").innerHTML = demoLines[i];
+    };
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight" || e.key === " ") next();
+      if (e.key === "ArrowLeft") prev();
+    });
+    go(0);
+  </script>
+</body>
+</html>
