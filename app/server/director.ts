@@ -691,7 +691,7 @@ export class Director {
       if (this.lastAudioAt === undefined || epoch() - this.lastAudioAt > 3000) this.lastUserSpeech = epoch();
       // Voice safety net: "stop" while a task runs stops the arm without waiting for the model.
       if (
-        this.taskRunning &&
+        (this.taskRunning || (fp.FASTPATH_ON && fp.recentArm())) &&
         typeof value.delta === 'string' &&
         /\b(stop|berhenti|freeze|cancel|enough)\b/i.test(value.delta)
       )
