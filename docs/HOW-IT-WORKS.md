@@ -1,4 +1,4 @@
-# Clamp — how it works (current, 2026-12-20 13:15 SGT)
+# Clamp — how it works (current, 2026-12-20 13:45 SGT)
 
 Clamp is a desk-companion robot: an SO-101 arm that watches you work, roasts you in Singlish when you
 slack off, and does what you ask by voice (water, medication props, general tasks). One personality,
@@ -9,35 +9,34 @@ current description; older notes in `docs/team/DECISIONS.md` are history.
 
 ```mermaid
 flowchart LR
-  subgraph Laptop["Felix's Mac"]
-    subgraph Browser["Chrome · 127.0.0.1:3000"]
-      CAM[Webcam] --> MP[MediaPipe face tracking<br/>head down / away / yawn]
-      CAM --> COMP[Canvas: YOU · SCREEN · CLAMP'S EYE<br/>1536×432 @ 2 fps]
-      SCR[Screen share] --> COMP
-      MIC[Mic] --> RTC
-      COMP --> RTC[WebRTC to OpenAI]
-      BARK[Pre-decoded voice clips] --> SPK[Speaker]
-    end
-    subgraph App["App server (Node) · :3000"]
-      SIG[macOS signals helper<br/>front app · tab title · idle] --> DIR
-      DIR[Director<br/>state machine + cooldowns]
-      TOOLS[Tool executor<br/>robot_task · log_taken · set_reminder]
-      LOG[(Session log<br/>.cache/sessions)]
-    end
-    ROB[Robot service · :8799<br/>warm RUA client, precompiled gestures,<br/>RUA agent loop for tasks]
-    GATE[DéjàUndo safety server · :8080<br/>Mabel's auditor + memory]
+  subgraph Browser["Chrome · 127.0.0.1:3000"]
+    CAM[Webcam] --> MP[MediaPipe face tracking]
+    CAM --> COMP[Canvas composite 1536×432<br/>YOU · SCREEN · CLAMP'S EYE<br/>2 fps; DRIVE WINDOW: eye = 2/3, 5 fps for 20 s after arm tools]
+    SCR[Screen share] --> COMP
+    MIC[Mic] --> RTC[WebRTC]
+    COMP --> RTC
+    BARK[Pre-decoded clips] --> SPK[Speaker]
   end
-  MP -- vision events /api/buddy --> DIR
-  DIR -- bark id, instant --> BARK
-  DIR -- gesture --> ROB
-  DIR -- context + 'roast now' (sideband) --> LIVE
-  RTC <--> LIVE[OpenAI gpt-live-1.2<br/>voice + video brain]
-  LIVE -- function calls --> TOOLS
-  TOOLS -- medication check first --> GATE
-  TOOLS -- task --> ROB
-  ROB -- jobs --> RUA[Hebbian RUA Cloud<br/>api.hebbianrobotics.com, SIN]
-  RUA --> PI[Shared Raspberry Pi<br/>controller] --> ARM[SO-101 arm<br/>host11-robot2-arm1]
-  RUA --> WCAM[Wrist camera<br/>host10_arm12_wrist] --> ROB
+  subgraph App["App server (Node) · :3000"]
+    DIR[Director<br/>state machine + cooldowns]
+    FP[FAST PATH<br/>transcript keywords → arm<br/>left/right/up/down/grab/let go/home/wave/stop]
+    TOOLS[Tool executor<br/>gesture · nudge · go_home · robot_task · stop_robot · log_taken · set_reminder<br/>de-dupes calls the fast path already did]
+    LOG[(Session log + hop timings<br/>scripts/hops.mjs)]
+  end
+  RTC <--> LIVE[gpt-live-1.2<br/>voice + video]
+  LIVE -- transcript deltas --> FP
+  LIVE -- delegation --> BE[Backend gpt-6-luna<br/>reasoning none · priority tier]
+  BE -- function call --> TOOLS
+  MP -- vision events --> DIR
+  SIG[macOS signals helper] --> DIR
+  DIR -- bark id --> BARK
+  DIR -- 'roast now' sideband --> LIVE
+  FP -- nudge/gesture/stop --> ROB
+  TOOLS -- meds first --> GATE[Mabel's DéjàUndo :8080]
+  TOOLS --> ROB[Robot service :8799<br/>precompiled gestures · /nudge receding horizon · /home<br/>task agent: gpt-6.1-terra + pick_and_place + look_survey]
+  ROB --> RUA[RUA Cloud SIN] --> PI[Shared Pi] --> ARM[SO-101 host11-robot2-arm1]
+  RUA -. cameras .-> CAMS["host10_arm12_wrist (OTHER team's arm!)<br/>overview 1280×720 (shows our table)"]
+  CAMS -. jpeg .-> ROB
   ROB -- /camera.jpg --> COMP
 ```
 
@@ -109,7 +108,20 @@ Health checks: `curl :8799/health` (target, warm, armcam) · `rua state` (arm `h
 
 Operator pause (no roasts/gestures, tasks still OK): `curl -X POST -H 'Origin: http://127.0.0.1:3000' -H 'Content-Type: application/json' -d '{"seconds":180}' http://127.0.0.1:3000/api/director/pause`
 
-## Known issues (13:15)
+## Latency now (13:36 real-arm test, session log hops)
+
+| Path | Before (13:02) | Now |
+| --- | --- | --- |
+| "wave" speech end → tool start | 3.86 s | **0.48 s** (delegation 145 ms + luna 332 ms) |
+| tool → arm accepted | 0.1 s | 0.1 s |
+| fast-path keyword → arm (no delegation) | — | not yet measured live |
+| cup task | 119 s, 12 turns | 35 s, 2–3 turns (but grasp missed: wrong camera, see below) |
+
+## Known issues (13:45)
+
+- **TASK CAMERA IS WRONG ARM:** `host10_arm12_wrist` is the other team's wrist camera (host10). Our arm has no
+  wrist cam. `rua camera list` → `host10_arm12_wrist`, `overview`. `overview` sees our table (oblique). Fix in
+  progress: use `overview` + table-plane calibration (pixel → mm).
 
 - **Arm went limp (all 6 motors lost torque)** → interlock `recovery_approval_required`; RUA blocks motion.
   Check the 12 V supply, support the arm, then `rua approve-recovery host11-robot2-arm1` (or viewer button).

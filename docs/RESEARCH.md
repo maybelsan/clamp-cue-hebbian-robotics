@@ -69,3 +69,8 @@ Learned policies (RUA ONNX adapter, LeRobot-trained) = 30 Hz, but need demonstra
 
 ## Voice→tool hop (measured from session log 2026-12-20, before fix)
 User speech end → tool START: gesture wave **3.86 s** (tool itself 0.13 s); stop_robot 1.8–2.2 s; robot_task 1.9–2.9 s + 2.5 s TASK_WAIT. → the Live→Responses delegation (gpt-6.1-terra) is ~90% of voice→arm latency. Fix track: direct/fast tool routing (docs/research/live-fastpath.md), TASK_WAIT 2500→300 ms, per-hop logging (`node app/scripts/hops.mjs`).
+
+## 13:36 real-arm test after latency fixes
+- "wave": speech end → delegation 145 ms → tool 477 ms total (was 3.86 s). Fixes: backend gpt-6-luna + reasoning none + priority tier (protocol.ts), TASK_WAIT 300 ms. Direct API bench (no voice): luna/none 1.8–2.2 s, terra/none 2.2–2.5 s per tool call; priority tier ~no gain.
+- Cup task 35 s / 2–3 turns (was 119 s) but both attempts: "gripper closed fully without detecting the cup". Root cause: TASK camera `host10_arm12_wrist` belongs to the other team's arm; our arm has no wrist cam. Only other camera: `overview` 1280×720 (oblique view of our table). Wrist frames are 320×240.
+- gpt-live cannot call tools directly; always delegates (client / responses / decisions). See docs/research/live-fastpath.md.
