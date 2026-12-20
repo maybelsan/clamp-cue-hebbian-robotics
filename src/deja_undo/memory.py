@@ -54,6 +54,11 @@ class MemoryStore:
                 max_count=0,
             ),
             SafetyRule(
+                rule_text="Max 4 KAYA_TOAST bites per session",
+                item_name="KAYA_TOAST",
+                max_count=4,
+            ),
+            SafetyRule(
                 rule_text="Never enter FORBIDDEN zone (hot red mug)",
                 forbidden_zone=Zone.FORBIDDEN,
             ),

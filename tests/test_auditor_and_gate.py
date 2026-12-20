@@ -258,7 +258,7 @@ def test_mouth_signal_detector_debounce_and_auditor_signal_gate() -> None:
 
     # Auditor allows FEED_ASSIST when signal_confirmed=True
     with_sig = ProposedAction(
-        action=ActionType.FEED_ASSIST, target_item="SOFT_SPOON", signal_confirmed=True
+        action=ActionType.FEED_ASSIST, target_item="KAYA_TOAST", signal_confirmed=True
     )
     exec_ok, rec_ok = auditor.evaluate(with_sig, store.get_events(), store.get_rules())
     assert rec_ok.verdict == AuditVerdict.ALLOW
