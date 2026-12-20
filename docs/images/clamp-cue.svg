@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 276" width="1000" height="276" font-family="Arial, sans-serif">
-<title>Gatekeep — Clamp checks box A on the desk</title>
+<title>Clamp Cue — Clamp checks box A on the desk</title>
 <defs>
   <linearGradient id="desk"><stop stop-color="#102d2a"/><stop offset="1" stop-color="#23564d"/></linearGradient>
   <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#a6d0bf" opacity=".19"/></pattern>
@@ -9,8 +9,8 @@
 <g transform="translate(48 48)">
   <circle cx="6" cy="6" r="5" fill="#dcfc7a"/>
   <text x="23" y="11" font-size="14" letter-spacing="2" font-weight="bold" fill="#dcfc7a">PHYSICAL AI  /  SINGAPORE</text>
-  <text y="107" font-size="90" font-weight="bold" letter-spacing="-5" fill="#f6f8ed">Gatekeep</text>
-  <text y="160" font-size="25" fill="#cbe3dc">Same desk. Same request. Different answer.</text>
+  <text y="107" font-size="84" font-weight="bold" letter-spacing="-5" fill="#f6f8ed">Clamp <tspan fill="#dcfc7a">Cue</tspan></text>
+  <text y="160" font-size="25" fill="#cbe3dc">Pick up where you left off.</text>
 </g>
 <!-- Arm artwork from dashboard/desk.html -->
 <g transform="translate(538 3)" fill="none" stroke-linejoin="round">

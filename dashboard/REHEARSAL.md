@@ -1,8 +1,8 @@
-# DéjàUndo • Singapore build room
+# Clamp Cue • Singapore build room
 
 **Current shared demo** — Open the [Desk Buddy guide and one-minute take](../integration/README.md). Start with `bash integration/run.sh` on port 8081. It uses the Supabase table definitions locally, persists confirmations across restarts and treats B as off plan in the A-only scene. The earlier 8080 rehearsal below is independent and uses different B behavior.
 
-## Earlier Gatekeep demo
+## Earlier Clamp Cue demo
 
 **“Bring me A.” Five minutes later, ask again. Same words, same table, different answer.**
 
@@ -37,7 +37,7 @@ Open [the console](http://127.0.0.1:8080). Use one operator. This API exercises 
 3. Five minutes after Log A, repeat **Ask for A** → INTERVENE. Read both timestamps. The log button stays disabled. Try Tutor → controls paused → Guardian. Keep real motion disconnected.
 4. Optional sound uses browser speech synthesis only after enabling Voice. Dictation depends on the browser. Review the transcript before pressing Ask. Try “Bring me B.” and “log A”. The second must not write. Turn voice off for the room if it distracts. No cron chatter.
 
-**Codex voice rehearsal prompt** — “Use Computer Use on my local DéjàUndo prop dashboard. Read the current mode. If Guardian is connected, click Ask for A exactly once and tell me the displayed decision and timestamp. Never log use, change modes or operate hardware.” Codex is an operator interface. For the actual submission, put OpenAI in the product data path and capture proof.
+**Codex voice rehearsal prompt** — “Use Computer Use on my local Clamp Cue prop dashboard. Read the current mode. If Guardian is connected, click Ask for A exactly once and tell me the displayed decision and timestamp. Never log use, change modes or operate hardware.” Codex is an operator interface. For the actual submission, put OpenAI in the product data path and capture proof.
 
 ## Four owners, one interface
 
@@ -73,7 +73,7 @@ Use the installed [OpenCV](https://github.com/opencv/opencv) gate first. [AprilT
 | 17–27 | Operator confirms use. Restore A. Match cut with two genuine timestamps at least five minutes apart | “Put everything back. Even reload the page.” |
 | 27–39 | Repeat request. Hold the wide shot as the arm remains parked. Show the matching event | “Nice try. You already logged A.” |
 | 39–50 | Ask for B as a positive control. Show the real outcome. Briefly show X blocked | “It still answers other requests. It remembers which one.” |
-| 50–60 | One decision, one timestamp, visible physical result. End on team and repository | “DéjàUndo remembers a moment the camera can no longer see.” |
+| 50–60 | One decision, one timestamp, visible physical result. End on team and repository | “Clamp Cue remembers a moment the camera can no longer see.” |
 
 Use the hardware lines only for verified footage. Label time cuts and simulations. Let the audience see the effect before the architecture.
 
@@ -83,9 +83,9 @@ Use the hardware lines only for verified footage. Label time cuts and simulation
 
 **Team one-liner** — Four builders combining health-tech, robotics, AI and product design to explore how a robot can catch a repeat request. Confirm the team's actual backgrounds before submission.
 
-**LinkedIn** — We put an empty box back exactly where it started and asked for it again. The table looked identical. The history had changed. At Hebbian Robotics × OpenAI in Singapore, our team of four built DéjàUndo to explore when a robot should decline a request. The test that matters is what happens next when we ask for B. Watch the one-minute prop demo [public video URL]. Code [judge-accessible GitHub URL].
+**LinkedIn** — We put an empty box back exactly where it started and asked for it again. The table looked identical. The history had changed. At Hebbian Robotics × OpenAI in Singapore, our team of four built Clamp Cue to explore when a robot should decline a request. The test that matters is what happens next when we ask for B. Watch the one-minute prop demo [public video URL]. Code [judge-accessible GitHub URL].
 
-**X** — Same desk. Same box. “Bring me A.” Five minutes later, a different answer. Then we try B. DéjàUndo explores what a robot should remember before it acts. Empty props only. Built at Hebbian Robotics × OpenAI Singapore. [public video URL]
+**X** — Same desk. Same box. “Bring me A.” Five minutes later, a different answer. Then we try B. Clamp Cue explores what a robot should remember before it acts. Empty props only. Built at Hebbian Robotics × OpenAI Singapore. [public video URL]
 
 **Submission check** — team one-liner • LinkedIn post URL and X post URL with the video • public YouTube URL • [GitHub branch](https://github.com/maybelsan/hebbian-robotics-v1/tree/mabel/med-safety-arm). A private branch requires judge access. Replace placeholders and verify permissions before submission.
 

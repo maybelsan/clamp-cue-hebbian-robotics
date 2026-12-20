@@ -46,7 +46,7 @@ export function App() {
   const [mode, setMode] = useState<'desk' | 'setup' | 'console'>('desk');
   const [configured, setConfigured] = useState<boolean>();
   useEffect(() => {
-    document.title = 'Gatekeep · Clamp';
+    document.title = 'Clamp Cue · Desk companion';
     fetch('/api/config', { cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) throw new Error();
@@ -57,8 +57,8 @@ export function App() {
   }, []);
   return (
     <div className="gatekeep">
-      <nav aria-label="Gatekeep workspace">
-        <strong>Gatekeep</strong>
+      <nav aria-label="Clamp Cue workspace">
+        <strong>Clamp Cue</strong>
         <div>
           <button
             aria-pressed={mode === 'desk'}
@@ -337,8 +337,8 @@ function LiveConsole() {
     <div className="app buddy-app">
       <header className="topbar">
         <div className="brand">
-          <span>Clamp · SO-101 desk buddy · gpt-live</span>
-          <h1>Clamp is watching</h1>
+          <span>Clamp Cue · SO-101</span>
+          <h1>Clamp is here</h1>
         </div>
         <div className="buddy-chips">
           <span className={`chip ${wsOpen ? 'ok' : 'bad'}`}>director {wsOpen ? 'on' : 'off'}</span>

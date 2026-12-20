@@ -1,12 +1,12 @@
-# Gatekeep · Desk rehearsal
+# Clamp Cue · Desk rehearsal
 
 **Did I finish the check, or did I just pick up the box?** Interrupt a routine with a laptop distraction and restore the desk to the same arrangement. Ask twice. Only the second answer can cite a confirmation.
 
-This is a local rehearsal using empty, fictional props. It cannot tell whether someone took medication, advise on dosing, recognize real products or operate hardware. Use [Gatekeep on port 3000](../README.md#open-gatekeep) to switch between **Desk rehearsal** and **Live console**. The direct link below opens just the rehearsal. Its rules cover the simulated round. They cannot stop an independent robot job.
+This is a local rehearsal using empty, fictional props. It cannot tell whether someone took medication, advise on dosing, recognize real products or operate hardware. Use [Clamp Cue on port 3000](../README.md#open-clamp-cue) to switch between **Desk rehearsal** and **Live console**. The direct link below opens just the rehearsal. Its rules cover the simulated round. They cannot stop an independent robot job.
 
 ## Run on one Mac
 
-Use Node 24, uv, Git, PostgreSQL 17 tools on PATH (initdb, pg_ctl and psql), and access to this private repository. The integration has its own Python 3.14 environment. Leave the existing Python 3.12 package, optional Gatekeep process on 8080 and Felix's checkout alone. No .env or service credentials are needed.
+Use Node 24, uv, Git, PostgreSQL 17 tools on PATH (initdb, pg_ctl and psql), and access to this private repository. The integration has its own Python 3.14 environment. Leave the existing Python 3.12 package, optional legacy prop server on 8080 and Felix's checkout alone. No .env or service credentials are needed.
 
 ```sh
 # From the repository root
@@ -72,7 +72,7 @@ For JSON writes include round from state and a fresh request UUID. Retry a decis
 
 The private Unix-socket PostgreSQL cluster uses [the existing Supabase schema](../supabase/schema.sql) plus [local extensions](memory.sql). Events enter episodic_memory, versioned by desk_round. Safety rules hold the A plan, restricted X, zone and focus policies. Audit logs separate decisions and simulator results, correlated by event_id. The fourth table desk_rounds scopes the existing three tables to rehearsals. The active rule set is validated on every decision. Transactions serialize updates, enforce one confirmation per item per round, and retain the original history outside the 30-row display. Typing “Remind me about A in 5 minutes” or “Focus for 25 minutes” updates the relevant rule. Neither overwrites the baseline. The 25-minute cooldown applies to productivity cues only.
 
-The runtime role cannot delete or edit past events or audits. The cluster is private to the local OS account, with local trust authentication and no TCP listener. The local schema uses local roles and is **not a hosted migration**. No hosted Supabase, Realtime publication, RUA Cloud or OpenAI API setup is performed. The integration and earlier Gatekeep page have separate stores.
+The runtime role cannot delete or edit past events or audits. The cluster is private to the local OS account, with local trust authentication and no TCP listener. The local schema uses local roles and is **not a hosted migration**. No hosted Supabase, Realtime publication, RUA Cloud or OpenAI API setup is performed. The integration and earlier prop page have separate stores.
 
 The focus simulation runs shake_no for a qualified distraction during focus. The local runner builds Felix's job with the Hebbian RUA SDK, validates its typed steps and follows the five joint goals in MuJoCo. It checks joint ranges, contacts and tracking, then verifies the return to the starting pose. The fixed base and adjacent shoulder mounting hulls overlap in the URDF, so only that pair is excluded. This is an arm-only physics simulation with idealized control, fixed gripper and no human or table geometry. Timing is simulation time. No RUA server run, live camera verification or physical safety certification is implied.
 

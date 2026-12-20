@@ -1,16 +1,20 @@
-# Gatekeep
+# Clamp Cue
 
-![Gatekeep — Same desk. Same request. Different answer.](docs/images/gatekeep.svg)
+![Clamp Cue — Pick up where you left off.](docs/images/clamp-cue.svg)
 
-**Meet Clamp, a desk robot that remembers where you left off.** Built for the Hebbian Robotics × OpenAI Physical AI Hackathon in Singapore.
+**Meet Clamp, the desk robot behind Clamp Cue.** When a call interrupts a task, Clamp can remind you what you confirmed and what’s still open.
 
-[Play Clamp’s 20-second stare-down](https://clamp.johntan.blog/) · [Open Gatekeep](#open-gatekeep) · [Pitch deck](slides/index.html) · [Run the one-minute demo](integration/README.md) · [Explore the architecture](docs/HOW-IT-WORKS.md) · [Set up the SO-101](robot/README.md)
+We designed Clamp Cue with remote workers, people with disabilities and people in high-pressure roles such as investment banking in mind. You can type a request or use voice. For people with limited reach, the simulation shows how an arm could bring a lightweight container to a nearby tray.
+
+Built for the Hebbian Robotics × OpenAI Physical AI Hackathon in Singapore.
+
+[Play Clamp’s 20-second stare-down](https://clamp.johntan.blog/) · [Open Clamp Cue](#open-clamp-cue) · [Pitch deck](slides/index.html) · [Run the one-minute demo](integration/README.md) · [Explore the architecture](docs/HOW-IT-WORKS.md) · [Set up the SO-101](robot/README.md)
 
 ## “Did I finish that, or did I just pick up the box?”
 
 You pick up box A. A video distracts you. Five minutes later, the box is back in the same spot. A camera can see the label. What evidence does the robot have that you finished the check?
 
-In Gatekeep’s simulation, **only your confirmation counts**. Ask twice and watch the decision change.
+In Clamp Cue’s simulation, **only your confirmation counts**. Ask twice and watch the decision change.
 
 | What you do | How Clamp responds |
 | --- | --- |
@@ -24,7 +28,7 @@ The interesting decision is **when to interrupt**. The same distraction can wait
 
 The public game uses a virtual arm. The operator console and rehearsal below run locally.
 
-## Open Gatekeep
+## Open Clamp Cue
 
 On macOS, install Git, Node.js 24, [uv](https://docs.astral.sh/uv/) and PostgreSQL 17. Make sure `initdb`, `pg_ctl` and `psql` are on your PATH. From the repository root, run
 
@@ -40,7 +44,7 @@ python3 robot/controller_auth.py operator  # private terminal only, keep off the
 cd app && npm ci && npm run desk
 ```
 
-Open [Gatekeep](http://127.0.0.1:3000/) in Chrome and sign in as `operator` with the password from the private terminal. The two views share one window.
+Open [Clamp Cue](http://127.0.0.1:3000/) in Chrome and sign in as `operator` with the password from the private terminal. The two views share one window.
 
 - **Desk rehearsal** loads the [local simulation](http://127.0.0.1:8081/). Use this for the one-minute demo.
 - **Live console** offers webcam cues, microphone conversation and optional screen sharing. Voice requires `OPENAI_API_KEY` in `app/.env` before startup. Shared media goes to OpenAI. The desk launch keeps the background desktop helper off and targets the simulator on port 8797. Leave the physical controller off.
@@ -62,7 +66,7 @@ The first run needs network access to fetch dependencies and the SO-101 model. T
 | Component | What it does |
 | --- | --- |
 | [Clamp console](app/) | Uses OpenAI models for voice interaction and task planning. WATCH reacts to desk activity. HELP handles spoken requests. |
-| [Gatekeep rules](src/deja_undo/) | Checks requests against explicit rules for fictional props, including repeat requests and restricted items. |
+| [Clamp Cue rules](src/deja_undo/) | Checks requests against explicit rules for fictional props, including repeat requests and restricted items. |
 | [Memory](supabase/schema.sql) | Defines the Supabase tables for events, rules and audit records. The [rehearsal](integration/) uses a local database. |
 | [Robot service](robot/) | Uses [Hebbian RUA](https://github.com/Hebbian-Robotics/rua) for SO-101 gestures and motion jobs. The controller authenticates every request. |
 
