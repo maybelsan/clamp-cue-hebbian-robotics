@@ -118,7 +118,8 @@ export class BrowserSession {
     this.callbacks.phase(value);
   }
   private activate() {
-    if (this.liveStarted && this.bridgeReady && this.phase === 'connecting') {
+    // Mic goes live on session.started alone; the server's `ready` arrives later and must not clip speech.
+    if (this.liveStarted && this.phase === 'connecting') {
       clearTimeout(this.startupTimer);
       for (const track of this.stream?.getAudioTracks() || []) track.enabled = !this.muted;
       this.setPhase('live');
