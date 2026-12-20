@@ -82,12 +82,15 @@ export class LiveSession {
     return this.closing;
   }
 
-  async start(sdp: string): Promise<string> {
+  async start(sdp: string, dcid?: number): Promise<string> {
     try {
+      const t0 = performance.now();
       const created = await this.gateway.create(
         sessionConfiguration(this.mode, this.settings.backendModel),
         sdp,
+        dcid,
       );
+      director.latency('live_create', performance.now() - t0);
       this.upstreamId = created.session.id;
       if (this.closeRequested) {
         await this.gateway.hangup(this.upstreamId).catch(() => undefined);

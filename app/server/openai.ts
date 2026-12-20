@@ -16,7 +16,7 @@ export interface Sideband {
 }
 export interface Gateway {
   client: OpenAI;
-  create(session: Record<string, unknown>, sdp: string): Promise<CreatedSession>;
+  create(session: Record<string, unknown>, sdp: string, dcid?: number): Promise<CreatedSession>;
   attach(id: string, onEvent: (event: WireEvent) => void, onDisconnect: () => void): Promise<Sideband>;
   hangup(id: string): Promise<void>;
 }
@@ -33,10 +33,10 @@ export function createGateway(settings: Settings): Gateway {
   });
   return {
     client,
-    async create(session, sdp) {
-      const result = await client.post<CreatedSession>('/live/sessions', {
-        body: { session, transport: { type: 'webrtc', sdp } },
-      });
+    async create(session, sdp, dcid) {
+      // WARP: a pre-negotiated data channel id rides in transport.dcid (never a query param).
+      const transport = dcid === undefined ? { type: 'webrtc', sdp } : { type: 'webrtc', sdp, dcid };
+      const result = await client.post<CreatedSession>('/live/sessions', { body: { session, transport } });
       if (
         !result?.session?.id ||
         typeof result.session.id !== 'string' ||

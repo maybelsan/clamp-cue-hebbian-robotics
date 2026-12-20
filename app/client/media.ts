@@ -20,7 +20,7 @@ const g = globalThis as unknown as {
 export const insertableStreams = Boolean(g.MediaStreamTrackProcessor && g.MediaStreamTrackGenerator);
 
 /** Composite layout. gpt-live resizes frames anyway; keep it small and cheap to encode. */
-export const COMPOSITE = { width: 1024, height: 384, fps: 4 } as const;
+export const COMPOSITE = { width: 1024, height: 384, fps: 2 } as const;
 const CAM = { x: 0, y: 0, w: 512, h: 384 };
 const SCR = { x: 512, y: 0, w: 512, h: 384 };
 

@@ -1,5 +1,6 @@
 // Desk Buddy director: vision (browser) + OS signals -> state machine -> reactions.
 // On a transition the hot path fires robot gesture, bark push and Live nudges with no awaits.
+import { randomUUID } from 'node:crypto';
 import * as robot from './robotClient.ts';
 import type { Signal } from './signals.ts';
 
@@ -11,12 +12,14 @@ export interface Situation {
   idleSec?: number;
   secondsInState: number;
   streak?: number;
+  bark?: string; // text of the bark that just played
 }
 export interface Bark {
   id: string;
   state: string;
   text: string;
   file: string;
+  ms?: number;
 }
 export interface BarkManifest {
   format: 'mp3' | 'wav' | 'pcm';
@@ -51,6 +54,9 @@ export const tuning = {
   renagMs: num('BUDDY_RENAG_MS', 10000, 60000), // repeat roast while still in a bad state
   visionStaleMs: num('BUDDY_VISION_STALE_MS', 4000, 4000),
   look: env.BUDDY_LOOK !== '0',
+  // Where Live nudges go: 'sideband' (server WSS to api.openai.com) or 'datachannel'
+  // (pushed to the browser as a live_events frame; it forwards them on the WebRTC data channel).
+  nudgePath: env.BUDDY_NUDGE_PATH === 'datachannel' ? 'datachannel' : 'sideband',
 };
 
 const GESTURES: Record<BuddyState, string[]> = {
@@ -104,10 +110,12 @@ interface PersonaApi {
   roastNudge(s: Situation): string;
   frontend?: string;
   backend?: string;
+  name?: string;
 }
 interface BarksApi {
   prepareBarks(): Promise<BarkManifest>;
   getManifest(): BarkManifest | undefined;
+  barkBytes?(id: string): Buffer | undefined;
   pickBark(state: string): Bark | undefined;
   barkFilePath(id: string): string | undefined;
 }
@@ -152,6 +160,7 @@ export function loadSiblings() {
         frontend:
           typeof m.BUDDY_FRONTEND_INSTRUCTIONS === 'string' ? m.BUDDY_FRONTEND_INSTRUCTIONS : undefined,
         backend: typeof m.BUDDY_BACKEND_INSTRUCTIONS === 'string' ? m.BUDDY_BACKEND_INSTRUCTIONS : undefined,
+        name: typeof m.BUDDY_NAME === 'string' ? m.BUDDY_NAME : undefined,
       };
       console.log('[director] persona loaded');
     })
@@ -413,16 +422,11 @@ export class Director {
     const bark = barks?.pickBark(state);
     if (bark) this.broadcast({ type: 'bark', id: bark.id, state, text: bark.text, t: Date.now() });
     this.broadcast({ type: 'director', state, detail, gesture: gestureName, t: Date.now() });
-    // (c) Live roast via sideband.
+    // (c) Live roast, same tick as the bark: Live's ~1 s turnaround lands it as the bark ends.
     if (this.live) {
-      const s = { ...this.situation(state, t0), streak };
+      const s: Situation = { ...this.situation(state, t0), streak, bark: bark?.text };
       try {
-        const noteId = this.live.append('session.thinking.append', clip(persona.contextNote(s)));
-        const nudgeId = this.live.append('session.instructions.append', clip(persona.roastNudge(s)));
-        if (noteId) this.pendingAcks.set(noteId, { t0, hop: 'live_thinking_ack' });
-        if (nudgeId) this.pendingAcks.set(nudgeId, { t0, hop: 'live_nudge_ack' });
-        this.speechSince = t0;
-        this.audioSince = t0;
+        this.nudge(clip(persona.contextNote(s)), clip(persona.roastNudge(s)), t0);
       } catch (error) {
         console.warn(`[director] live nudge failed: ${error instanceof Error ? error.message : 'error'}`);
       }
@@ -430,17 +434,49 @@ export class Director {
     this.latency('decide', epoch() - t0);
   }
 
+  // thinking + instructions back to back (no awaits) on the chosen path.
+  private nudge(note: string, instruction: string, t0: number) {
+    if (!this.live) return;
+    let noteId = '',
+      nudgeId = '';
+    if (tuning.nudgePath === 'datachannel' && this.hasBrowser()) {
+      const mk = (type: string, content: string) => ({
+        type,
+        event_id: `event_${randomUUID()}`,
+        delegation_id: null,
+        content,
+      });
+      const events = [mk('session.thinking.append', note), mk('session.instructions.append', instruction)];
+      noteId = events[0].event_id;
+      nudgeId = events[1].event_id;
+      this.broadcast({ type: 'live_events', events, t: Date.now() });
+    } else {
+      noteId = this.live.append('session.thinking.append', note);
+      nudgeId = this.live.append('session.instructions.append', instruction);
+    }
+    if (noteId) this.pendingAcks.set(noteId, { t0, hop: `live_thinking_ack_${tuning.nudgePath}` });
+    if (nudgeId) this.pendingAcks.set(nudgeId, { t0, hop: `live_nudge_ack_${tuning.nudgePath}` });
+    this.speechSince = t0;
+    this.audioSince = t0;
+  }
+  private hasBrowser: () => boolean = () => false;
+  setBrowserPresence(fn: () => boolean) {
+    this.hasBrowser = fn;
+  }
+
   // -- Live session wiring (session.ts)
   attachLive(hook: LiveHook) {
     this.live = hook;
     const now = epoch();
     try {
-      hook.append('session.thinking.append', clip(persona.contextNote(this.situation(this.state, now))));
-      if (env.BUDDY_GREET !== '0')
-        hook.append(
-          'session.instructions.append',
-          'Right now, greet the user with one short cheeky sentence: you are their desk buddy robot and you are watching them work.',
-        );
+      const note = clip(persona.contextNote(this.situation(this.state, now)));
+      const greet =
+        env.BUDDY_GREET === '0'
+          ? ''
+          : `Speak now: greet the user with one short cheeky sentence. You are ${persona.name || 'their desk buddy robot'}, the robot arm on their desk, and you are watching them work.`;
+      // Always sideband here: the browser data channel may not be open yet.
+      hook.append('session.thinking.append', note);
+      if (greet) hook.append('session.instructions.append', greet);
     } catch {
       /* session.ts owns failure handling */
     }
@@ -453,14 +489,14 @@ export class Director {
     const type = value.type;
     if (type === 'session.output_audio.delta') {
       if (this.audioSince !== undefined) {
-        this.latency('live_audio', epoch() - this.audioSince);
+        this.latency(`live_audio_${tuning.nudgePath}`, epoch() - this.audioSince);
         this.audioSince = undefined;
       }
       return;
     }
     if (type === 'session.output_transcript.delta') {
       if (this.speechSince !== undefined) {
-        this.latency('live_text', epoch() - this.speechSince);
+        this.latency(`live_text_${tuning.nudgePath}`, epoch() - this.speechSince);
         this.speechSince = undefined;
       }
       return;

@@ -38,7 +38,10 @@ export function sessionConfiguration(mode: Mode, backendModel: string) {
         : { type: 'client' },
     client: {
       data_channel: {
-        allowed_client_events: ['session.close'],
+        allowed_client_events:
+          process.env.BUDDY_DC_APPENDS === '0'
+            ? ['session.close']
+            : ['session.close', 'session.thinking.append', 'session.instructions.append'],
         allowed_server_events: [{ type: 'session.started' }, { type: 'session.closed' }, { type: 'error' }],
       },
     },

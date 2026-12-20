@@ -150,7 +150,7 @@ export function createHttpApp(
           res.writeHead(200, {
             'Content-Type': 'audio/wav',
             'Content-Length': bytes.length,
-            'Cache-Control': 'public, max-age=31536000, immutable',
+            'Cache-Control': 'no-cache',
           });
           res.end(bytes);
           return;

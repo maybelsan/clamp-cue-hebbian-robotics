@@ -26,7 +26,11 @@ interface Prepared {
   video: RTCRtpTransceiver;
   mic?: MediaStream;
   warp: boolean;
+  /** Instant Connect ticket (server POST /v1/live/connections), answer applied on click. */
+  ticket?: { id: string; sdp: string; expiresAt: number; operationId: string; mode: Mode };
 }
+const timeout = <T>(ms: number, message: string) =>
+  new Promise<T>((_, reject) => setTimeout(() => reject(new Error(message)), ms));
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => {
@@ -100,6 +104,9 @@ export class BrowserSession {
   private videoNote = '';
   private disposed = false;
   private warp = false;
+  private instant = false;
+  private refreshTimer?: ReturnType<typeof setTimeout>;
+  private liveId = deferred<string>();
 
   constructor(audio: HTMLAudioElement, callbacks: Callbacks) {
     this.audio = audio;
@@ -123,14 +130,23 @@ export class BrowserSession {
   prepare(config: ConsoleConfig, mic?: MediaStream): Promise<Prepared | undefined> {
     if (this.disposed) return Promise.resolve(undefined);
     this.config ??= config;
-    this.warp = (config as ConsoleConfig & { warp?: boolean }).warp === true;
+    const flags = config as ConsoleConfig & { warp?: boolean; instantConnect?: boolean };
+    this.warp = flags.warp === true;
+    this.instant = flags.instantConnect === true;
     const warp = this.warp;
+    const instant = this.instant;
     const build = async (): Promise<Prepared | undefined> => {
       const peer = new RTCPeerConnection();
       const channel = warp
         ? peer.createDataChannel('oai-events', { negotiated: true, id: WARP_DCID })
         : peer.createDataChannel('oai-events');
       const audio = peer.addTransceiver('audio', { direction: 'sendrecv' });
+      try {
+        // Preference only (Chrome treats it as a minimum delay): ask for the smallest buffer.
+        audio.receiver.jitterBufferTarget = 0;
+      } catch {
+        /* unsupported */
+      }
       // Negotiate H.264 video now; frames start after session.started via replaceTrack.
       const video = peer.addTransceiver('video', { direction: 'sendonly' });
       try {
@@ -151,10 +167,40 @@ export class BrowserSession {
         mic?.getTracks().forEach((t) => t.stop());
         return undefined;
       }
-      return { peer, channel, audio, video, mic, warp };
+      let ticket: Prepared['ticket'];
+      if (instant) {
+        const operationId = crypto.randomUUID();
+        try {
+          const r = await request('/api/connections', config.csrf, {
+            mode: 'responses',
+            operationId,
+            sdp: peer.localDescription?.sdp,
+            ...(warp ? { dcid: WARP_DCID } : {}),
+          });
+          if (typeof r.id === 'string' && typeof r.sdp === 'string' && typeof r.expiresAt === 'number')
+            ticket = { id: r.id, sdp: r.sdp, expiresAt: r.expiresAt, operationId, mode: 'responses' };
+        } catch {
+          /* fall back to POST /api/sessions on click */
+        }
+      }
+      return { peer, channel, audio, video, mic, warp, ticket };
     };
-    this.prepared = build().catch(() => undefined);
-    return this.prepared;
+    const promise = build().catch(() => undefined);
+    this.prepared = promise;
+    clearTimeout(this.refreshTimer);
+    void promise.then((p) => {
+      if (!p?.ticket) return;
+      // Re-prepare (new offer + ticket) a minute before the ticket expires.
+      const ms = Math.max(5000, p.ticket.expiresAt * 1000 - Date.now() - 60000);
+      this.refreshTimer = setTimeout(() => {
+        if (this.prepared !== promise || this.disposed) return;
+        p.peer.close();
+        p.mic?.getTracks().forEach((t) => t.stop());
+        this.prepared = undefined;
+        void this.prepare(config);
+      }, ms);
+    });
+    return promise;
   }
 
   // Track to send as video (composite webcam|screen). Attached once Live has started.
@@ -163,18 +209,17 @@ export class BrowserSession {
     this.videoNote = note;
     if (this.phase === 'live') void this.attachVideo();
   }
+  // Send any client event straight to Live on the oai-events data channel (browser path,
+  // for A/B against the server sideband). Returns the event_id, or '' if not sent.
+  sendLiveEvent(event: Record<string, unknown>): string {
+    if (this.channel?.readyState !== 'open' || !this.liveStarted || typeof event.type !== 'string') return '';
+    const event_id = typeof event.event_id === 'string' ? event.event_id : crypto.randomUUID();
+    this.channel.send(JSON.stringify({ ...event, event_id }));
+    return event_id;
+  }
   // Quiet context for gpt-live (session.thinking.append on the data channel).
   sendThinking(content: string): boolean {
-    if (this.channel?.readyState !== 'open' || !this.liveStarted) return false;
-    this.channel.send(
-      JSON.stringify({
-        type: 'session.thinking.append',
-        event_id: crypto.randomUUID(),
-        delegation_id: null,
-        content,
-      }),
-    );
-    return true;
+    return Boolean(this.sendLiveEvent({ type: 'session.thinking.append', delegation_id: null, content }));
   }
   private async attachVideo() {
     const transceiver = this.videoTransceiver;
@@ -203,7 +248,9 @@ export class BrowserSession {
     const current = () => generation === this.generation;
     this.config = config;
     this.operationId = crypto.randomUUID();
-    const operationId = this.operationId;
+    let operationId = this.operationId;
+    this.liveId = deferred<string>();
+    clearTimeout(this.refreshTimer);
     this.requested = false;
     this.stopping = undefined;
     this.terminal = deferred();
@@ -242,6 +289,7 @@ export class BrowserSession {
           if (value.type === 'session.started') {
             this.liveStarted = true;
             mark('session.started');
+            if (typeof value.session?.id === 'string') this.liveId.resolve(value.session.id);
             this.activate();
             void this.attachVideo();
           }
@@ -315,23 +363,59 @@ export class BrowserSession {
       if ('setSinkId' in this.audio) void this.audio.setSinkId(outputDevice).catch(() => undefined);
       if (!current() || this.phase !== 'connecting') return;
       this.requested = true;
-      mark('post');
-      const created = await request('/api/sessions', config.csrf, {
-        sdp: peer.localDescription?.sdp,
-        mode,
-        operationId,
-        ...(prepared.warp ? { dcid: WARP_DCID } : {}),
-      });
-      mark('answer');
-      if (!current() || this.phase !== 'connecting') {
-        void request('/api/sessions/close', config.csrf, { operationId }).catch(() => undefined);
-        return;
+      this.startupTimer = setTimeout(() => {
+        if (current() && this.phase === 'connecting') {
+          this.callbacks.error('Live did not report that the session started.');
+          void this.stop();
+        }
+      }, 15000);
+      const ticket =
+        prepared.ticket &&
+        prepared.ticket.mode === mode &&
+        prepared.ticket.expiresAt * 1000 - Date.now() > 15000
+          ? prepared.ticket
+          : undefined;
+      let localId: string;
+      let answered: Promise<void>;
+      if (ticket) {
+        // Instant Connect: answer already in hand, ICE checks activate the ticket.
+        operationId = this.operationId = ticket.operationId;
+        mark('apply ticket');
+        answered = peer.setRemoteDescription({ type: 'answer', sdp: ticket.sdp });
+        const liveId = await Promise.race([
+          this.liveId.promise,
+          timeout<string>(15000, 'Live did not report that the session started.'),
+        ]);
+        if (!current() || this.phase !== 'connecting') return;
+        const attached = await request('/api/connections/attach', config.csrf, {
+          operationId,
+          ticket: ticket.id,
+          sessionId: liveId,
+        });
+        mark('attached');
+        if (typeof attached.id !== 'string') throw new Error('The server could not attach to the session.');
+        localId = attached.id;
+      } else {
+        mark('post');
+        const created = await request('/api/sessions', config.csrf, {
+          sdp: peer.localDescription?.sdp,
+          mode,
+          operationId,
+          ...(prepared.warp ? { dcid: WARP_DCID } : {}),
+        });
+        mark('answer');
+        if (!current() || this.phase !== 'connecting') {
+          void request('/api/sessions/close', config.csrf, { operationId }).catch(() => undefined);
+          return;
+        }
+        if (typeof created.id !== 'string' || typeof created.sdp !== 'string')
+          throw new Error('The server returned an invalid connection offer.');
+        answered = peer.setRemoteDescription({ type: 'answer', sdp: created.sdp });
+        localId = created.id;
       }
-      if (typeof created.id !== 'string' || typeof created.sdp !== 'string')
-        throw new Error('The server returned an invalid connection offer.');
       const socketUrl = new URL('/api/events', window.location.href);
       socketUrl.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      socketUrl.searchParams.set('session', created.id);
+      socketUrl.searchParams.set('session', localId);
       const socket = new WebSocket(socketUrl);
       this.socket = socket;
       socket.onmessage = (message) => {
@@ -363,14 +447,7 @@ export class BrowserSession {
           void this.stop();
         }
       };
-      // Apply the answer now; the /api/events socket opens in parallel.
-      this.startupTimer = setTimeout(() => {
-        if (current() && this.phase === 'connecting') {
-          this.callbacks.error('Live did not report that the session started.');
-          void this.stop();
-        }
-      }, 15000);
-      const answered = peer.setRemoteDescription({ type: 'answer', sdp: created.sdp });
+      // The answer is already being applied; the /api/events socket opens in parallel.
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('The local event connection timed out.')), 10000);
         socket.onopen = () => {
@@ -436,6 +513,9 @@ export class BrowserSession {
       this.setPhase('idle');
       return;
     }
+    // Server may not know this Live session yet (bridge not attached): close it directly too.
+    if (!this.bridgeReady && this.liveStarted && this.channel?.readyState === 'open')
+      this.channel.send(JSON.stringify({ type: 'session.close', event_id: crypto.randomUUID() }));
     let timer: ReturnType<typeof setTimeout> | undefined;
     const api = request('/api/sessions/close', this.config.csrf, { operationId: this.operationId }).catch(
       () => {
@@ -525,6 +605,7 @@ export class BrowserSession {
   }
   dispose() {
     this.disposed = true;
+    clearTimeout(this.refreshTimer);
     void this.prepared?.then((p) => {
       p?.peer.close();
       p?.mic?.getTracks().forEach((t) => t.stop());

@@ -8,6 +8,8 @@ export interface ConsoleConfig {
   model: string;
   backendModel: string;
   maxSessionSeconds: number;
+  warp?: boolean; // server forwards optional dcid as transport.dcid
+  nudgePath?: 'sideband' | 'datachannel';
 }
 
 export type ConsoleEvent =

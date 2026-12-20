@@ -101,6 +101,7 @@ export function App() {
       },
       director: (msg) => setDirector({ state: msg.state, detail: msg.detail, t: msg.t }),
       latency: (msg) => setHops((h) => ({ ...h, [msg.hop]: { ms: msg.ms, at: Date.now() } })),
+      live: (event) => session.current?.sendLiveEvent(event) || '',
       rtt: setRtt,
       status: setWsOpen,
     });
@@ -140,7 +141,7 @@ export function App() {
       mark: (name, ms) => setStartup((s) => ({ ...s, [name]: ms })),
     });
     session.current = controller;
-    duckWhileBarking(audio.current, 0.35); // Live voice dips while a bark plays
+    duckWhileBarking(audio.current, 0.3); // Live voice dips while a bark plays
     const configReady = fetch('/api/config', { credentials: 'same-origin', cache: 'no-store' }).then(
       async (response) => {
         if (!response.ok) throw new Error('Could not read the server configuration.');
@@ -253,8 +254,8 @@ export function App() {
     <div className="app buddy-app">
       <header className="topbar">
         <div className="brand">
-          <span>Desk Buddy · SO-101 + gpt-live</span>
-          <h1>Your desk has opinions</h1>
+          <span>Clamp · SO-101 desk buddy · gpt-live</span>
+          <h1>Clamp is watching</h1>
         </div>
         <div className="buddy-chips">
           <span className={`chip ${wsOpen ? 'ok' : 'bad'}`}>director {wsOpen ? 'on' : 'off'}</span>
@@ -279,7 +280,7 @@ export function App() {
       <main className="buddy-grid">
         <section className="pane buddy-stage">
           <div className={`buddy-status state-${dirState || 'none'}`}>
-            <small>{phaseLabels[phase]}</small>
+            <small>Clamp · {phaseLabels[phase]}</small>
             <strong>{dirState ? STATE_LABEL[dirState] || dirState : 'Watching you…'}</strong>
             {director?.detail && <span>{director.detail}</span>}
           </div>
@@ -311,7 +312,7 @@ export function App() {
           <div className="buddy-actions">
             {!active ? (
               <button className="primary-button big" disabled={!config?.configured} onClick={start}>
-                Start buddy
+                Wake Clamp
               </button>
             ) : (
               <>
@@ -404,7 +405,7 @@ export function App() {
             ) : (
               view.transcript.map((t) => (
                 <article className={`utterance ${t.role}`} key={t.id}>
-                  <strong>{t.role === 'user' ? 'You' : 'Buddy'}</strong>
+                  <strong>{t.role === 'user' ? 'You' : 'Clamp'}</strong>
                   <p>{t.text}</p>
                 </article>
               ))

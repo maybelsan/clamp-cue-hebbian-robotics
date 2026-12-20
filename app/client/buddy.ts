@@ -6,7 +6,9 @@ export type BuddyMessage =
   | { type: 'bark'; id: string; state: string; text: string; t: number }
   | { type: 'director'; state: string; detail: string; t: number }
   | { type: 'latency'; hop: string; ms: number }
-  | { type: 'pong'; t: number; st: number };
+  | { type: 'pong'; t: number; st: number }
+  /** Server asks the browser to forward a Live client event on the oai-events data channel. */
+  | { type: 'live'; event: Record<string, unknown>; t?: number };
 
 export interface BarkTiming {
   id: string;
@@ -22,6 +24,8 @@ export interface BuddyHandlers {
   bark(msg: Extract<BuddyMessage, { type: 'bark' }>, timing: BarkTiming): void;
   director(msg: Extract<BuddyMessage, { type: 'director' }>): void;
   latency(msg: Extract<BuddyMessage, { type: 'latency' }>): void;
+  /** Return the event_id sent on the data channel, or '' if Live is not connected. */
+  live(event: Record<string, unknown>): string;
   rtt(ms: number): void;
   status(open: boolean): void;
 }
@@ -81,7 +85,11 @@ export class BuddySocket {
         });
       } else if (msg.type === 'director') this.handlers.director(msg);
       else if (msg.type === 'latency') this.handlers.latency(msg);
-      else if (msg.type === 'pong') {
+      else if (msg.type === 'live' && msg.event && typeof msg.event === 'object') {
+        const eventId = this.handlers.live(msg.event);
+        // Ack so the server can time the browser path (ws -> data channel).
+        this.send({ type: 'live_sent', event_id: eventId, ok: Boolean(eventId), t: Date.now() });
+      } else if (msg.type === 'pong') {
         const now = Date.now();
         const rtt = now - msg.t;
         if (typeof msg.st === 'number') this.offset = msg.st - (msg.t + rtt / 2);
