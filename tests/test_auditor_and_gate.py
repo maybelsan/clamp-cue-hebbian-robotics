@@ -199,3 +199,32 @@ def test_handoff_snack_prompt_and_allergy_guardrail() -> None:
     executed, record = auditor.evaluate(unsafe_handoff, store.get_events(), store.get_rules())
     assert record.verdict == AuditVerdict.BLOCK
     assert executed.action == ActionType.BLOCK_ITEM
+
+
+def test_feeding_envelope_clamps_unsafe_pose_and_verifies_3_stage_plan() -> None:
+    from deja_undo.feeding import FeedingController
+
+    ctrl = FeedingController()
+    # Request an unsafe forward reach (500mm) and huge offset (200mm)
+    stages = ctrl.build_plan(
+        target_offset_y_mm=200.0, target_offset_z_mm=-200.0, requested_x_mm=500.0
+    )
+    assert [s.name for s in stages] == [
+        "PICK_UTENSIL",
+        "SAFE_STAGING",
+        "CONTROLLED_FEED_HOVER",
+    ]
+    final_pose = stages[-1].pose
+    # Hard-clamped inside safe physical envelope and slow final approach speed
+    assert final_pose.x_mm == 310.0
+    assert final_pose.y_mm == 25.0
+    assert final_pose.z_mm == 175.0
+    assert final_pose.max_joint_speed_deg_s <= 12.0
+
+    bridge = RobotBridge(dry_run=True)
+    prompt = bridge.build_rua_prompt(
+        ProposedAction(action=ActionType.FEED_ASSIST, target_item="SOFT_SPOON")
+    )
+    assert "PICK_UTENSIL" in prompt
+    assert "CONTROLLED_FEED_HOVER" in prompt
+    assert "X_max=310mm" in prompt

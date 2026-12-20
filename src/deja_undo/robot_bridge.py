@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 from openai import OpenAI
 
+from deja_undo.feeding import FeedingController
 from deja_undo.models import ActionType, ProposedAction
 
 
@@ -45,6 +46,7 @@ class RobotBridge:
         self.api_url = os.getenv("RUA_API_URL", "https://api.hebbian.ai")
         self.camera_name = os.getenv("RUA_CAMERA_NAME", "")
         self.dry_run = (os.getenv("RUA_LIVE", "0") != "1") if dry_run is None else dry_run
+        self.feeding = FeedingController()
         self._rua: Any = None
         if not self.dry_run:
             self._rua = _import_rua()
@@ -93,6 +95,16 @@ class RobotBridge:
                 f"Pick up '{proposal.target_item}' and bring it to a safe HANDOFF hover pose "
                 f"150mm above the ACTIVE zone so a hands-free user can take it safely. "
                 f"Never move toward the user's face and avoid the FORBIDDEN zone."
+            )
+        if proposal.action == ActionType.FEED_ASSIST:
+            stages = self.feeding.build_plan()
+            waypoints = " -> ".join(
+                f"{s.name}(x={s.pose.x_mm:.0f}mm,y={s.pose.y_mm:.0f}mm,z={s.pose.z_mm:.0f}mm,speed<={s.pose.max_joint_speed_deg_s:.0f}deg/s)"
+                for s in stages
+            )
+            return (
+                f"Execute 3-stage clamped feeding assist for '{proposal.target_item}': {waypoints}. "
+                f"Pause at SAFE_STAGING, verify alignment, and never exceed X_max=310mm."
             )
         if proposal.action == ActionType.UNCOVER_AND_GRAB:
             cover = proposal.cover_item or "cloth"

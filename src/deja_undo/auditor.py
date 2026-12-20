@@ -75,6 +75,7 @@ class SafetyAuditor:
                     and proposal.action in {
                     ActionType.DELIVER_ITEM,
                     ActionType.HANDOFF_SNACK,
+                    ActionType.FEED_ASSIST,
                     ActionType.UNCOVER_AND_GRAB,
                 }
                 ):
@@ -111,6 +112,7 @@ class SafetyAuditor:
                     and proposal.action in {
                         ActionType.DELIVER_ITEM,
                         ActionType.HANDOFF_SNACK,
+                        ActionType.FEED_ASSIST,
                         ActionType.BLOCK_ITEM,
                     }
                 ):

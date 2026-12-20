@@ -30,6 +30,7 @@ class ActionType(str, Enum):
     BLOCK_ITEM = "block_item"
     DELIVER_ITEM = "deliver_item"
     HANDOFF_SNACK = "handoff_snack"  # Safe hands-free accessibility hover/handoff
+    FEED_ASSIST = "feed_assist"      # 3-stage clamped visual-aligned feeding trajectory
     UNCOVER_AND_GRAB = "uncover_and_grab"
     EMOTE = "emote"
 
