@@ -4,6 +4,7 @@ import type { ConsoleEvent, Mode } from '../shared/types.ts';
 import type { Settings } from './config.ts';
 import type { Gateway, Sideband } from './openai.ts';
 import { backendInstructions, director } from './director.ts';
+import { logEvent } from './sessionLog.ts';
 import type { LiveHook } from './director.ts';
 import { publicError, SampleError } from './errors.ts';
 import {
@@ -261,8 +262,10 @@ export class LiveSession {
       const delta = text(value.delta, 4000),
         startMs = number(value.start_ms),
         endMs = number(value.end_ms);
-      if (this.ledger.add(id || randomUUID(), role, delta, startMs))
+      if (this.ledger.add(id || randomUUID(), role, delta, startMs)) {
         this.emit({ type: 'transcript', id: id || randomUUID(), role, text: delta, startMs, endMs });
+        logEvent('say', { role, id, text: delta, startMs, endMs });
+      }
       return;
     }
     if (value.type === 'error') {

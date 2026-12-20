@@ -1,6 +1,7 @@
 // Desk Buddy director: vision (browser) + OS signals -> state machine -> reactions.
 // On a transition the hot path fires robot gesture, bark push and Live nudges with no awaits.
 import { randomUUID } from 'node:crypto';
+import { logEvent } from './sessionLog.ts';
 import * as robot from './robotClient.ts';
 import type { Signal } from './signals.ts';
 
@@ -394,6 +395,7 @@ export class Director {
     if (state === 'working') this.broadcast(this.snapshot());
     else this.react(state, now, detail, false);
     console.log(`[director] ${new Date().toISOString()} ${prev} -> ${state} (${detail})`);
+    logEvent('state', { prev, state, detail });
     this.evaluate(now);
   }
 
@@ -421,6 +423,7 @@ export class Director {
     // (b) bark to every browser.
     const bark = barks?.pickBark(state);
     if (bark) this.broadcast({ type: 'bark', id: bark.id, state, text: bark.text, t: Date.now() });
+    logEvent('react', { state, gesture: gestureName, bark: bark?.text, renag, live: !!this.live });
     this.broadcast({ type: 'director', state, detail, gesture: gestureName, t: Date.now() });
     // (c) Live roast, same tick as the bark: Live's ~1 s turnaround lands it as the bark ends.
     if (this.live) {
@@ -466,7 +469,9 @@ export class Director {
     if (nudgeId) this.pendingAcks.set(nudgeId, { t0, hop: `live_nudge_ack_${tuning.nudgePath}` });
     this.speechSince = t0;
     this.audioSince = t0;
+    logEvent('nudge', { note, instruction });
   }
+  private lastUserSpeech: number | undefined;
   private dcPending = new Map<string, { t0: number; type: string; content: string }>();
   // Browser ack for a forwarded data-channel event; ok:false -> resend on the sideband.
   onLiveSent(eventId: string, ok: boolean) {
@@ -506,6 +511,16 @@ export class Director {
   }
   onLiveEvent(value: Record<string, unknown>) {
     const type = value.type;
+    if (type === 'session.input_transcript.delta') {
+      this.lastUserSpeech = epoch();
+    } else if (type === 'session.output_audio.delta' && this.lastUserSpeech !== undefined) {
+      const gap = epoch() - this.lastUserSpeech;
+      this.lastUserSpeech = undefined;
+      if (gap < 15000) {
+        this.latency('turn_gap', gap);
+        logEvent('turn_gap', { ms: Math.round(gap) });
+      }
+    }
     if (type === 'session.output_audio.delta') {
       if (this.audioSince !== undefined) {
         this.latency(`live_audio_${tuning.nudgePath}`, epoch() - this.audioSince);
