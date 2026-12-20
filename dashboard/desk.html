@@ -130,6 +130,34 @@ header{padding:14px 0}
 #snacks section button:hover:enabled{background:#286054}
 @media(min-width:981px){.hero{min-height:216px;padding:22px 30px}.hero h1{font-size:clamp(36px,4vw,52px);margin:12px 0 8px}#explain{min-height:0}.panel{padding:19px}.layout{margin-top:14px}}
 @media(max-width:640px){.jump{display:flex;flex-wrap:wrap}.jump a{flex:1 0 auto;font-size:13px;padding:9px}.hero h1{max-width:100%}#snacks .row button{flex-grow:1}}
+/* Compact rehearsal inside the local console. */
+.embedded{--paper:#faf9f6;--line:#e2e5dc;--ink:#252923;--green:#3f6640;--mute:#5c6859}
+.embedded body{font-size:14px}
+.embedded :is(main,header){width:calc(100% - 24px);max-width:1120px}
+.embedded header{padding:10px 0;gap:8px}
+.embedded .brand{display:none}
+.embedded .connection{order:0;width:auto;padding-left:5px}
+.embedded .hero{min-height:0;padding:16px 20px;border-radius:17px;background:linear-gradient(115deg,#173930,#315a45)}
+.embedded .hero h1{font-size:clamp(26px,4.5vw,40px);margin:10px 0 6px;max-width:70%}
+.embedded #drawing{width:30%;right:1%}
+.embedded #explain{font-size:14px;max-width:69%;min-height:0}
+.embedded .status{margin-top:9px;gap:6px 12px}
+.embedded .jump{display:none!important;margin-top:10px;padding:3px;border-radius:12px}
+.embedded .jump a{font-size:13px;padding:8px 4px}
+.embedded .layout{margin:10px 0;gap:10px}
+.embedded .panel{padding:15px;border-radius:16px;scroll-margin-top:8px;overflow-wrap:anywhere}
+.embedded .panel+.panel{margin-top:10px}
+.embedded .panel:focus{outline:2px solid var(--green);outline-offset:1px}
+.embedded h2{font-size:17px}
+.embedded .prop{padding:8px 0;gap:7px}
+.embedded .prop button{padding:6px 10px}
+.embedded #pending{padding:11px;margin:8px 0 0}
+.embedded #history{max-height:290px}
+.embedded .entry{padding:9px 0}
+.embedded .empty{padding:22px 8px}
+@media(min-width:810px){.embedded .layout{grid-template-columns:1.08fr 1fr}}
+@media(max-width:640px){.embedded :is(.hero h1,#explain){max-width:100%}.embedded .hero{padding:15px}.embedded .row{gap:6px}.embedded .panel{padding:12px}}
+@media(max-width:440px){.embedded header .row{width:100%}.embedded header button{flex:1}.embedded .jump{display:grid;grid-template-columns:repeat(3,1fr)}.embedded .connection{font-size:12px}.embedded .prop button{font-size:13px;padding:6px}}
 </style>
 </head>
 <body>

@@ -8,6 +8,9 @@
     "node": ">=24.15.0 <25"
   },
   "scripts": {
+    "predesk": "npm run assets:vision",
+    "predev": "npm run assets:vision",
+    "prebuild": "npm run assets:vision",
     "desk": "GATEKEEP_DESK=1 ROBOT_URL=http://127.0.0.1:8797 MABEL_URL=http://127.0.0.1:8081 node --use-env-proxy --env-file-if-exists=.env server/index.ts",
     "dev": "node --use-env-proxy --env-file-if-exists=.env server/index.ts",
     "build": "vite build",
@@ -17,7 +20,7 @@
     "doctor": "node --use-env-proxy --env-file-if-exists=.env scripts/doctor.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "assets:vision": "mkdir -p public/mediapipe/wasm && cp node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_internal.* public/mediapipe/wasm/"
+    "assets:vision": "mkdir -p public/mediapipe/wasm && cp node_modules/@mediapipe/tasks-vision/wasm/vision_wasm* public/mediapipe/wasm/"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "1.4.0",
