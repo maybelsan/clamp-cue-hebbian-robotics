@@ -66,3 +66,6 @@ Learned policies (RUA ONNX adapter, LeRobot-trained) = 30 Hz, but need demonstra
 - Mabel (`mabel/med-safety-arm`): DéjàUndo auditor :8080 (`POST /api/simulate`), Desk Buddy integration, feeding assist (KAYA_DIP_AND_FEED, mouth detector). Edit freeze 16:00.
 - Michael: RUA skills (10:16), on the real arm.
 - Branches `main` and `felix/desk-buddy` have **unrelated histories** → integration merge needed (agree with Mabel).
+
+## Voice→tool hop (measured from session log 2026-12-20, before fix)
+User speech end → tool START: gesture wave **3.86 s** (tool itself 0.13 s); stop_robot 1.8–2.2 s; robot_task 1.9–2.9 s + 2.5 s TASK_WAIT. → the Live→Responses delegation (gpt-6.1-terra) is ~90% of voice→arm latency. Fix track: direct/fast tool routing (docs/research/live-fastpath.md), TASK_WAIT 2500→300 ms, per-hop logging (`node app/scripts/hops.mjs`).

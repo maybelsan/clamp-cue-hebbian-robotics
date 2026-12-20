@@ -7,7 +7,7 @@ import * as robot from './robotClient.ts';
 import { logEvent } from './sessionLog.ts';
 
 const MABEL = new URL(process.env.MABEL_URL || 'http://127.0.0.1:8080');
-const TASK_WAIT_MS = Number(process.env.BUDDY_TASK_WAIT_MS) || 2500; // longer tasks finish in the background
+const TASK_WAIT_MS = Number(process.env.BUDDY_TASK_WAIT_MS) || 300; // longer tasks finish in the background
 const epoch = () => performance.timeOrigin + performance.now();
 
 const GESTURE_NAMES = [
