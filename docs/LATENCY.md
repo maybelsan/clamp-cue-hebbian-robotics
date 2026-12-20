@@ -43,3 +43,43 @@ flowchart LR
 Fix `turn_gap` to count once per user turn (speech end → first new assistant item), then run a
 scripted bench: N forced triggers per state via `POST /api/director/trigger`, plus 10 talk-back turns,
 collecting `/api/latency`, robot `first motion` log lines and the session log into one table.
+
+## Trace waterfall
+
+Read-only end-to-end trace: joins the app session log (`app/.cache/sessions/*.jsonl`: say/hop/tool/react/state rows)
+with the robot service stdout (`gesture X accepted` / `first motion` lines) by time, one ASCII waterfall per
+voice command, fast-path command and watch-mode reaction, then p50/p90 per hop and share of the command chain.
+
+```sh
+node app/scripts/trace.mjs --since 30m          # waterfalls + summary
+node app/scripts/trace.mjs --since 2h --json    # machine-readable (traces, stats, /api/latency, /health)
+node app/scripts/trace.mjs --robot-log FILE     # override robot log (default: newest .output with the :8799 lines)
+```
+
+Hops: speech start/end (say rows), user_end>delegation, delegation>tool, tool_exec, robot accepted, first motion
+(robot log), task done (robot_task), assistant first audio. Watch mode: trigger (state) > react > accepted > first motion.
+Caveats: robot log only covers since the service last started; chain % = share of summed p50 over starred hops
+(excludes speech, task run, parallel assistant audio); voice rows with no tool call (chat only) have no tool hops.
+
+Real summary, 2026-12-20 SGT, --since 3h (4 voice turns, 3 tool calls, 44 watch reactions):
+
+```
+Summary (ms; % of total = share of summed p50 over the command chain, * = on chain)
+hop                                n     p50     p90     max  % total
+  task_run                         2   35493   35493   35493  -
+* user_end>delegation              4    1021    3930    3930  51.3%
+  speech                           4     895    3395    3395  -
+  assistant_first_audio            4     799    3299    3299  -
+  total_to_motion                 28     394     542    3501  -
+* delegation>tool                  3     304     332     332  15.3%
+* tool_exec                        3     301     305     305  15.1%
+* accept>first_motion             28     246     397     440  12.3%
+* react>robot_accept              32     119     260     517  6%
+  tool>robot_accept                1      97      97      97  -
+* trigger>react                   44       0       0    4500  0%
+
+Biggest chain hop: user_end>delegation p50 1021 ms (51.3%)
+```
+
+Reading: after speech ends, the model deciding to delegate (user_end>delegation, p50 1.0 s, p90 3.9 s) dominates;
+tool call + exec add ~0.6 s; arm first motion adds ~0.25 s after accept. robot_task runs ~35 s.
