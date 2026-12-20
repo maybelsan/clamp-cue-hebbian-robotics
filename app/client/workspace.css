@@ -1,3 +1,15 @@
+.tour-return {
+  position: fixed;
+  top: 10px;
+  left: 14px;
+  z-index: 1;
+  color: #d8fa80;
+  background: #123431;
+  padding: 10px 14px;
+  border-radius: 22px;
+  text-decoration: none;
+  font-weight: 600;
+}
 .cue-shell {
   --deep: #123431;
   --sprout: #d8fa80;

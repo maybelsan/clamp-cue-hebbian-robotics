@@ -21,6 +21,61 @@ interface Memory {
   reason: string;
 }
 export function App() {
+  return new URLSearchParams(location.search).get('demo') === '1' ? <Presentation /> : <OperatorWorkspace />;
+}
+
+function Presentation() {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setOffline(true), 6000);
+    function ready(event: MessageEvent) {
+      if (
+        event.origin === origin &&
+        event.source === frame.current?.contentWindow &&
+        event.data === 'tour-ready'
+      ) {
+        clearTimeout(timer);
+        setOffline(false);
+      }
+    }
+    window.addEventListener('message', ready);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('message', ready);
+    };
+  }, []);
+  return (
+    <>
+      <a className="tour-return" href="/">
+        ← Workspace
+      </a>
+      <iframe
+        ref={frame}
+        title="Clamp Cue guided demo"
+        src={origin + '/#tour'}
+        allow="autoplay"
+        style={{
+          position: 'fixed',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          border: 0,
+          visibility: offline ? 'hidden' : 'visible',
+        }}
+      />
+      {offline && (
+        <main style={{ padding: '72px 5vw 5vw' }}>
+          <h1>Clamp Cue</h1>
+          <p>The interactive demo is unavailable. Watch the recorded simulation instead.</p>
+          <video controls playsInline src="/Clamp-Cue.mp4" style={{ width: '100%', maxHeight: '70vh' }} />
+        </main>
+      )}
+    </>
+  );
+}
+
+function OperatorWorkspace() {
   const frame = useRef<HTMLIFrameElement>(null);
   const film = useRef<HTMLDialogElement>(null);
   const [state, setState] = useState<Memory>();
@@ -110,6 +165,7 @@ export function App() {
               : 'Checking connection'}
         </span>
         <nav aria-label="Demos">
+          {config?.deskMode && <a href="?demo=1">Guided demo</a>}
           <button onClick={() => film.current?.showModal()}>▶ Watch 1 min</button>
           <a href="https://clamp.johntan.blog/" target="_blank" rel="noopener noreferrer">
             Play challenge ↗
@@ -141,7 +197,8 @@ export function App() {
             <FocusHelper
               csrf={config.csrf}
               onCue={relay}
-              pending={ready && !!state?.pending}
+              ready={ready}
+              pending={!!state?.pending}
               focus={ready && !!state?.focus}
             />
           )}

@@ -8,7 +8,7 @@ const script = readFileSync(new URL("./desk.js", import.meta.url), "utf8");
 const origin = "http://127.0.0.1:3000";
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-async function desk({ hash = "#embed=1", framed = true, ...override } = {}) {
+async function desk({ hash = "#embed=1", framed = true, respond, ...override } = {}) {
   const requests = [], messages = [], jumps = [], listeners = {};
   const state = {
     round: "private-round", pending: "private-observation", bridge: true,
@@ -22,7 +22,7 @@ async function desk({ hash = "#embed=1", framed = true, ...override } = {}) {
   const elements = new Map();
   function element(id) {
     if (!elements.has(id)) elements.set(id, {
-      content: "private-key", dataset: {}, textContent: "", classList: { add() {}, toggle() {}, remove() {} },
+      children: [], content: "private-key", dataset: {}, textContent: "", classList: { add() {}, toggle() {}, remove() {} },
       setAttribute() {}, append() {}, replaceChildren() {}, focus() {}, scrollIntoView() { jumps.push(id); },
     });
     return elements.get(id);
@@ -37,15 +37,16 @@ async function desk({ hash = "#embed=1", framed = true, ...override } = {}) {
   let poll;
   runInNewContext(script, {
     window, location: { hash }, document, navigator: {}, AbortSignal, crypto,
-    setTimeout(fn) { poll = fn; },
+    setTimeout(fn) { if (hash === "#tour") queueMicrotask(fn); else poll = fn; },
     async fetch(url, options) {
       if (url !== "/api/state") requests.push([url, JSON.parse(options.body)]);
-      return { ok: true, json: async () => structuredClone(state) };
+      const reply = respond ? respond(url, options.body && JSON.parse(options.body), state) : state;
+      return { ok: true, json: async () => structuredClone(reply) };
     },
   });
   await settle();
   return {
-    messages, requests, jumps, state, poll: () => poll(),
+    messages, requests, jumps, state, element, poll: () => poll(),
     post(data, from = origin, source = parent) {
       listeners.message?.({ data, origin: from, source });
     },
@@ -116,4 +117,76 @@ test("signals require active focus and local simulation, and cannot select an ac
   }
   assert.deepEqual(d.requests.map(([url, body]) => [url, body.signal, Object.keys(body).sort()]),
     ["video", "work", "down"].map(value => ["/api/demo", value, ["request", "round", "signal"]]));
+});
+
+function tour(extra = {}) {
+  return desk({
+    hash: "#tour", simulator: true, pending: null, ...extra,
+    respond(url, body, state) {
+      switch (url) {
+        case "/api/state": return state;
+        case "/api/round":
+          state.round = "new-round";
+          return { verdict: "READY" };
+        case "/api/intent": return { verdict: body.text.startsWith("Focus") ? "FOCUS" : "SCHEDULED" };
+        case "/api/demo":
+          state.events = [{ action: "distracted_app", verdict: "NUDGE",
+            outcome: { status: "SIMULATED", returned_home: true } }];
+          return { queued: true };
+        case "/api/observe": return body.item === "B" ? { verdict: "WRONG" } : { verdict: "PENDING", id: "seen-a" };
+        case "/api/confirm":
+          state.logged = "2026-12-20T03:00:00Z";
+          return { verdict: "CONFIRMED" };
+        case "/api/decide": return { verdict: "INTERVENE" };
+        case "/api/snack-sample":
+          state.item = body.item;
+          return { verdict: "SNACK_SEEN" };
+        case "/api/prepare-kaya":
+          if (state.item === "TUNA_SANDWICH") return { verdict: "CHECK" };
+          return { verdict: "TRANSFER_RESERVED", outcome: {
+            status: "SIMULATED", arrived: true, gripper_retreated: true,
+            lid_deg: 97.3, base_shift_mm: 0.26, dry_dip: body.dip, ...extra.outcome,
+          }};
+        default: throw Error("Unexpected tour endpoint");
+      }
+    },
+  });
+}
+
+test("tour waits for start, explicit prop confirmation and verified tray delivery", async () => {
+  const d = await tour();
+  assert.deepEqual(d.messages, [["tour-ready", origin]]);
+  assert.deepEqual(d.requests, []);
+  const button = d.element("tourNext");
+  await button.onclick();
+  assert.equal(button.textContent, "Yes, log A");
+  assert.equal(d.state.logged, undefined);
+  assert.deepEqual(d.requests.slice(-2).map(([, body]) => body.item), ["B", "A"]);
+  await Promise.all([button.onclick(), button.onclick()]);
+  assert.equal(button.textContent, "Replay demo");
+  const confirmations = d.requests.filter(([path]) => path === "/api/confirm");
+  assert.equal(confirmations.length, 1);
+  assert.equal(confirmations[0][1].observation, "seen-a");
+  assert.deepEqual(d.requests.filter(([path]) => path === "/api/snack-sample").map(([, body]) => body.item),
+    ["TUNA_SANDWICH", "KAYA_TOAST"]);
+  assert.ok(d.requests.slice(1).every(([, body]) => body.round === "new-round"));
+});
+
+test("tour cannot start with live inputs or unavailable simulation", async () => {
+  for (const options of [{watch: true}, {follow: true}, {simulator: false}, {bridge: false}]) {
+    const d = await tour(options);
+    assert.equal(d.element("tourNext").onclick, undefined);
+    assert.deepEqual(d.requests, []);
+  }
+});
+
+test("tour pauses if delivery evidence is missing or outside tolerance", async () => {
+  for (const outcome of [{base_shift_mm: null}, {base_shift_mm: 2}, {gripper_retreated: false}, {dry_dip: false}]) {
+    const d = await tour({outcome});
+    const button = d.element("tourNext");
+    await button.onclick();
+    await button.onclick();
+    assert.equal(button.textContent, "Try again");
+    assert.equal(d.element("tourStage").textContent, "Rehearsal paused");
+  }
 });

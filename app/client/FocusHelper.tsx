@@ -4,6 +4,7 @@ import './FocusHelper.css';
 type Props = {
   csrf: string;
   onCue: (signal: 'work' | 'video') => void;
+  ready: boolean;
   pending: boolean;
   focus: boolean;
 };
@@ -20,7 +21,7 @@ function setWatching(enabled: boolean, csrf: string) {
   });
 }
 
-export function FocusHelper({ csrf, onCue, pending, focus }: Props) {
+export function FocusHelper({ csrf, onCue, ready, pending, focus }: Props) {
   const [watch, setWatch] = useState<Watch>();
   const [busy, setBusy] = useState(false);
   const [spoken, setSpoken] = useState(false);
@@ -35,7 +36,7 @@ export function FocusHelper({ csrf, onCue, pending, focus }: Props) {
     setWatch(state);
     setError(false);
     const event = episode.current;
-    if (!state.enabled || !state.available) {
+    if (!ready || !state.enabled || !state.available) {
       episode.current = { since: 0, sustained: false, sent: false };
       setMessage('');
       return;
@@ -171,7 +172,9 @@ export function FocusHelper({ csrf, onCue, pending, focus }: Props) {
         {error
           ? 'Cannot verify watching status. Retry or stop the helper.'
           : enabled
-            ? message || 'Watching active app'
+            ? ready
+              ? message || 'Watching active app'
+              : 'Reminders paused until desk memory reconnects.'
             : watch && !watch.available
               ? 'App detection unavailable on this device.'
               : ''}

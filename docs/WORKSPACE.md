@@ -24,6 +24,12 @@ cd app && npm ci && npm run desk
 
 Use Chrome, the exact loopback address above and username `operator`. Keep both terminals open. If the workspace loads but the desk is blank, open port 8081 directly and check Terminal 1. If port 3000 refuses connections, check Terminal 2. Never expose these ports publicly.
 
+## Guided demo
+
+Choose **Guided demo** in simulator mode or open [the presentation](http://127.0.0.1:3000/?demo=1). The workspace remains the default. **Start Demo** archives the previous round and uses the same local database as the desk. Run one presentation at a time. The script waits for your confirmation of the empty prop and checks the simulated tray result before showing success. **← Workspace** returns to the controls. If the desk cannot load, the console offers the captioned film.
+
+Desk startup ignores Supabase credentials and uses only cached voice clips. **Wake Clamp** still uses the configured OpenAI account. Check the UI without hardware or keys with `node --test dashboard/check-embed.mjs app/scripts/desk-isolation-test.mjs` from the repository root after installing app dependencies.
+
 ## What comes together
 
 | Capability | Where to try it | Boundary |

@@ -158,9 +158,45 @@ header{padding:14px 0}
 @media(min-width:810px){.embedded .layout{grid-template-columns:1.08fr 1fr}}
 @media(max-width:640px){.embedded :is(.hero h1,#explain){max-width:100%}.embedded .hero{padding:15px}.embedded .row{gap:6px}.embedded .panel{padding:12px}}
 @media(max-width:440px){.embedded header .row{width:100%}.embedded header button{flex:1}.embedded .jump{display:grid;grid-template-columns:repeat(3,1fr)}.embedded .connection{font-size:12px}.embedded .prop button{font-size:13px;padding:6px}}
+
+#tour{display:none}
+body:has(#tour:target)>:not(#tour){display:none!important}
+#tour:target{display:grid;align-content:center;min-height:100dvh;padding:64px clamp(18px,5vw,76px) 24px;background:#102e2b;color:#f8fbf1}
+#tour article{width:min(100%,1100px);margin:auto}
+#tour .brand{justify-content:space-between;font-size:28px}
+#tour .brand span,#tourStage{color:var(--lime)}
+#tourTrack{display:flex;gap:12px;margin:clamp(24px,6vh,70px) 0;color:#bed6cc;font-weight:550}
+#tourTrack span{flex:1;border-top:3px solid #45645c;padding-top:10px;font-size:clamp(12px,1.6vw,17px)}
+#tourTrack .passed{border-color:var(--lime);color:var(--lime)}
+#tourScene{display:grid;grid-template-columns:1.3fr 1fr;align-items:center;min-height:300px;gap:15px}
+#tour h1{font-size:clamp(38px,5.4vw,74px);letter-spacing:-.055em;line-height:1.03;margin:18px 0}
+#tourLine{font-size:clamp(18px,2vw,25px);color:#d2e5dd;max-width:36ch}
+#tour #drawing{position:static;display:block;width:100%;height:auto;z-index:auto;background:radial-gradient(#285750,transparent 70%)}
+#tourNext{font-size:19px;color:#102e2b;background:var(--lime);min-width:218px;min-height:60px;border:0;border-radius:99px}
+#tourNext:hover{background:#efffbf}
+#tourNext:focus-visible{outline:3px solid white;outline-offset:5px}
+#tourActions{margin-top:28px;min-height:90px}
+#tourNote{color:#bfd4cd;font-size:14px;margin-top:12px}
+@media(max-width:660px){#tourScene{grid-template-columns:1fr;min-height:0}#tour #drawing{max-height:23vh;grid-row:1}#tourNext{width:100%}#tourTrack{gap:6px}#tourActions{margin-top:16px}}
+@media(prefers-reduced-motion:no-preference){#tour .shake{animation:nod .42s alternate 4}@keyframes nod{to{transform:rotate(-5deg)}}}
 </style>
 </head>
 <body>
+<div id="tour">
+<article>
+<div class="brand"><div>Clamp <span>Cue</span></div><span class="kicker">Simulation</span></div>
+<div id="tourTrack"><span>01 Doomscrolling</span><span>02 Box check</span><span>03 Kaya toast</span></div>
+<div id="tourScene">
+<div aria-live="polite" aria-atomic="true">
+<div class="kicker" id="tourStage">A day at your desk</div>
+<h1 id="tourTitle">Meet Clamp.</h1>
+<p id="tourLine">One more video, a forgotten check and a late lunch. See how your desk buddy helps.</p>
+</div>
+</div>
+<div id="tourActions"><button id="tourNext" disabled>Start Demo</button>
+<p id="tourNote">Starts a new simulation and archives the previous round. No camera or microphone needed.</p></div>
+</article>
+</div>
 <header>
 <div class="brand"><svg class="logo" aria-hidden="true" viewBox="0 0 40 40"><rect width="40" height="40" rx="12" fill="#133c37"/><path d="M12 15a11 11 0 1 1-1 10M11 8v9h9" stroke="#dcfc7a" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="21" cy="21" r="3" fill="#dcfc7a"/></svg>Clamp Cue</div>
 <div class="connection"><i id="dot"></i><span id="link" role="status">Connecting…</span></div>

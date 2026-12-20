@@ -8,3 +8,5 @@
 - Codex · Combined Gatekeep desk and Clamp in `codex/gatekeep-submission`. Signed medication checks use the rehearsal round. 18 tests passed. The console returned BLOCK for X. Desktop helper off in desk mode. No hardware test.
 
 - Codex · codex/clamp-cue-workspace combines the operator previews, local opt-in distraction cues and rehearsal with the 60-second simulation. See docs/WORKSPACE.md. Live camera, model and real-arm verification remain separate.
+
+- 16:21 SGT · Codex · Rebuilt Clamp Cue on `design/clamp-cue-reintegration`. Kept the operator view and added the optional guided rehearsal. Simulation only. No physical arm or cloud session tested.

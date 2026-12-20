@@ -1,40 +1,19 @@
-# Merge handoff for Mabel's agent (from Felix, 2026-12-20 14:45 SGT)
+# Clamp Cue integration handoff
 
-Mabel owns the final merge. This file tells her agent exactly what Felix's side is and how to land it.
-Everything of Felix's is pushed; nothing is pending locally.
+The current branch is `design/clamp-cue-reintegration`. The original Felix integration is retired. The earlier coordination logs are historical. Use the [workspace guide](../WORKSPACE.md) to rehearse.
 
-## TL;DR
+| Source | What to look for |
+| --- | --- |
+| Mabel · `f0743b0` and Skydive · `b7ab9a5` | Guardian/Tutor, prop rules, local memory, snack references, simulator and pitch |
+| Felix · `0bf18ab` | Clamp voice, console, focus signals, RUA service, vision and taught positions |
+| Michael · `d5222f2` and DéjàUndo · `78e6279` | RUA skills and examples kept separate from Python imports |
+| Controller changes through `afcc403` | Per-request authentication and credential rotation |
+| Submission and story through `f916329` | Signed desk checks, public game link, workday script and updated pitch |
+| Workspace through `e882c60` | Operator workspace, opt-in app cues, film and embedded desk |
 
-`felix/integration` (pushed, `fb4eece` or newer) **already is** `main` + `mabel/med-safety-arm` +
-`skydive/ref-cache-20261220` + `felix/desk-buddy`, merged with no conflicts. Mabel's pytest suite passes on it
-(13/13). Fastest path:
+The last three rows were replayed without inheriting the previous integration merges. For a short judging run, choose **Guided demo** in simulator mode. **Start Demo** archives the previous local rehearsal. The operator confirms the empty prop by hand. The simulated arm stops at the tray.
 
-```sh
-git fetch origin
-git switch main && git merge --ff-only origin/felix/integration   # or: open a PR felix/integration -> main
-git push origin main
-```
-
-If Mabel pushed new commits after 14:40 to her branches, merge those into `main` afterwards (or into
-`felix/integration` first). `michael-branch` (RUA skills + a one-line `OpenAIRobotTools` import) is **not**
-included; we already vendor the same skills, so merging it is optional.
-
-## Branch map
-
-```mermaid
-flowchart LR
-  main[main 136145a] --> INT[felix/integration]
-  MAB[mabel/med-safety-arm f7233d6] --> INT
-  SKY[skydive/ref-cache-20261220 b7ab9a5] --> INT
-  DB[felix/desk-buddy] --> INT
-  MICH[michael-branch] -. not merged .-> INT
-```
-
-`main` and `felix/desk-buddy` started with unrelated histories; the first integration merge used
-`--allow-unrelated-histories`. Two add/add conflicts were resolved by keeping both sides:
-
-- `.gitignore`: union of both, duplicates dropped.
-- `AGENTS.md` (`CLAUDE.md` is a symlink to it): Mabel's multi-agent contract first, then Felix's sections.
+## Earlier technical notes from Felix
 
 ## What Felix's side adds (top-level folders)
 
@@ -57,8 +36,8 @@ env -u OPENAI_API_KEY -u SUPABASE_URL -u SUPABASE_KEY uv run --frozen pytest -q 
 # Felix's Python compiles
 python3 -m py_compile robot/*.py
 # Clamp app typecheck (needs Node 24.15 and an install)
-cd app && npm ci && npm run typecheck && node --experimental-strip-types scripts/fastpath-test.mjs \
-  && node --experimental-strip-types scripts/director-policy-test.mjs
+(cd app && npm ci && npm run check)
+node --test dashboard/check-embed.mjs app/scripts/{fastpath,director-policy,focus-helper,desk-isolation}-test.mjs
 # Fiducial tests (optional; pulls opencv into a throwaway env)
 uv run --no-project --with opencv-contrib-python-headless --with numpy python robot/test_fiducials.py
 ```
@@ -70,15 +49,3 @@ uv run --no-project --with opencv-contrib-python-headless --with numpy python ro
 - Camera frames: `robot/overview_ref.jpg` and anything from `rua camera snapshot` (they show people).
   `robot/.gitignore` already excludes the reference frame.
 - `robot/spots.json` IS meant to be committed (taught arm positions, keyed by `cloud`/`sim`).
-
-## Runtime notes for whoever runs the demo from `main`
-
-Start order and exact env: `docs/HOW-IT-WORKS.md` → "Start the demo". Mabel's auditor (:8080) must run
-for medication items; Clamp fails closed without it. Clamp's Supabase writes stay OFF (Mabel's
-single-writer rule). The real arm is `host11-robot2-arm1` via RUA Cloud robot `945a9ed8…`.
-
-## Submission bits waiting on the team
-
-- `docs/submission/DRAFTS.md`: one-liner, 1-min video script, LinkedIn + X posts, pitch, judge Q&A.
-  Fill `[Team]` names/handles; replace old timings with the recorded take's numbers.
-- GitHub link to submit: the repo URL on `main` once merged.

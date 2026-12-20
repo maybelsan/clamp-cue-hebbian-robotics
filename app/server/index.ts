@@ -14,11 +14,16 @@ import { startRobotWarmup } from './robotClient.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const settings = settingsFromEnv();
+const deskOnly = process.env.GATEKEEP_DESK === '1';
+if (
+  deskOnly &&
+  (process.env.ROBOT_URL !== 'http://127.0.0.1:8797' || process.env.MABEL_URL !== 'http://127.0.0.1:8081')
+)
+  throw new Error('Desk mode requires the local simulator and rehearsal. Start with npm run desk.');
 robotHeader(); // Check local credentials before signals or camera polling.
 const production = process.argv.includes('--production');
 // Barks pre-render + persona load start now and never block startup.
 loadSiblings();
-const deskOnly = process.env.GATEKEEP_DESK === '1';
 const stopSignals = deskOnly
   ? () => {}
   : startSignals((signal, receivedAt) => director.onSignal(signal, receivedAt));

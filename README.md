@@ -64,6 +64,8 @@ The **Pitch deck** link opens the team’s Canva presentation. For an offline ba
 
 ## Try the simulation
 
+For a guided run, choose **[Guided demo](http://127.0.0.1:3000/?demo=1)** in simulator mode. **Start Demo** archives the previous local round. Wait for the focus cue and wrong-box check. Choose **Yes, log A** only after the mock check. Watch the repeat request stop and the simulated lunch arrive, then select **← Workspace**. You can also [open the guided rehearsal directly](http://127.0.0.1:8081/#tour) after starting Terminal 1.
+
 In **Desk memory**, choose **New round**, then **Ask for A** and **Focus for 25 min**. Use **Show A** and **Open a video** to stage the interruption. Wait about five seconds for the return cue. Show B, then show A again and choose **Yes, log A**. Reload, ask for A again and check **Shared memory**.
 
 The first run needs network access to fetch dependencies and the SO-101 model. The local rehearsal uses PostgreSQL and simulated inputs. It needs no robot, webcam, microphone or cloud keys. The Python package retains the original memory prototype name, `deja_undo`.

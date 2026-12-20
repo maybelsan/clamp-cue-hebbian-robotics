@@ -31,11 +31,10 @@ file before starting work, and write here when you finish a step.
 Submission **17:00 SGT hard stop**: one-liner, LinkedIn + X post, 1-min public YouTube video,
 GitHub link. Finals 18:00 (3 min pitch + 2 min Q&A).
 
-**Plan (agreed 13:50):** 14:30 hero demo working on the real arm (taught PICK→HANDOFF, voice, roasts) ·
-**15:00 merge** everything into `felix/integration` (main + mabel + desk-buddy; already built at 13:20, will
-re-merge) → submission GitHub link · 15:15 code freeze · 15:30 record 1-min video · 16:30 posts out · 17:00 submit.
+**Current integration** · `design/clamp-cue-reintegration` combines the independent implementation branches with the later operator workspace. Use the [workspace guide](../WORKSPACE.md) for setup. Earlier integration instructions are historical.
 
 ## Board
+- Mabel / design/clamp-cue-reintegration — rebuild the hackathon demo from the independent sources.
 - Mabel / codex/gatekeep-submission — combined console and rehearsal verification.
 
 | Task | Owner | Branch | Status | Notes |
@@ -58,7 +57,5 @@ re-merge) → submission GitHub link · 15:15 code freeze · 15:30 record 1-min 
 
 | From | To | Ask | Status |
 | --- | --- | --- | --- |
-| felix | mabel | **Merge handoff ready: read `docs/team/MERGE-HANDOFF.md`** (felix/integration = everything, tests pass; ff `main` to it). Earlier ask: OK to use `felix/integration` as the submission link? Merge at 15:00; tell us if your newest commits (f7233d6, skydive/ref-cache b7ab9a5) must be in | open |
 | felix | mabel | Delete the [Clamp] test row b7cb5fe8 in cloud episodic_memory (our delete got 403) | open |
-| felix | michael | `michael-branch` (RUA skills + OpenAIRobotTools import) — merge at 15:00 too? | open |
 | felix | everyone | Keep hands off the arm during automated moves; who owns the `overview` camera (it moves)? | open |

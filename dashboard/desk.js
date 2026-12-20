@@ -401,9 +401,7 @@ el("demoDeliver").onclick = () => act(async () => {
   audienceLine("Kaya verified. Checking the simulated lid, transfer and tray.", "");
   const result = await api("prepare-kaya", {dip: audience.dip});
   const outcome = result.outcome;
-  const verified = result.verdict === "TRANSFER_RESERVED" &&
-    outcome?.status === "SIMULATED" && outcome.arrived && outcome.gripper_retreated &&
-    outcome.dry_dip === audience.dip && outcome.lid_deg > 95 && outcome.base_shift_mm <= 1;
+  const verified = trayVerified(result, audience.dip);
   audience.stage = verified ? "done" : "failed";
   if (!verified) {
     audienceLine("Tray delivery couldn’t be verified. Check the rehearsal log before trying again.");
@@ -564,4 +562,122 @@ async function loop() {
   if (!busy) await refresh();
   setTimeout(loop, 900);
 }
-loop();
+function trayVerified({verdict, outcome}, dip) {
+  return verdict === "TRANSFER_RESERVED" && outcome?.status === "SIMULATED" &&
+    outcome.arrived === true && outcome.gripper_retreated === true && outcome.dry_dip === dip &&
+    Number.isFinite(outcome.lid_deg) && outcome.lid_deg > 95 &&
+    Number.isFinite(outcome.base_shift_mm) && outcome.base_shift_mm >= 0 && outcome.base_shift_mm <= 1;
+}
+
+async function guidedTour() {
+  const button = el("tourNext");
+  const drawing = el("drawing");
+  el("tourScene").append(drawing);
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const check = ok => { if (!ok) throw Error("Unverified demo step"); };
+  const expect = async (path, body, verdict) => {
+    const result = await api(path, body);
+    check(result.verdict === verdict);
+    return result;
+  };
+  function scene(step, title, line, label = "A") {
+    Array.from(el("tourTrack").children).forEach((node, index) =>
+      node.classList.toggle("passed", index < step));
+    el("tourStage").textContent = ["Rehearsal paused", "01 / Focus", "02 / Medication reminder", "03 / Lunch break"][step];
+    el("tourTitle").textContent = title;
+    el("tourLine").textContent = line;
+    el("box").dataset.id = el("letter").textContent = label;
+    drawing.classList.toggle("shake", label === "!");
+    if (!step || !window.speechSynthesis) return;
+    const voice = window.speechSynthesis.getVoices().find(v => v.localService && /^en\b/.test(v.lang));
+    if (voice) {
+      const phrase = new SpeechSynthesisUtterance(line);
+      phrase.voice = voice;
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(phrase);
+    }
+  }
+  function offer(text, note, action) {
+    el("tourNote").textContent = note;
+    button.textContent = text;
+    button.hidden = button.disabled = false;
+    button.onclick = async () => {
+      if (button.disabled) return;
+      button.hidden = button.disabled = true;
+      el("tourNote").textContent = "Simulated desk · Empty props only";
+      try {
+        await action();
+      } catch {
+        scene(0, "Let’s pause.", "I couldn’t verify this step. Check the simulator before starting another round.");
+        offer("Try again", "Starts a fresh simulation and archives this round.", start);
+      }
+    };
+  }
+  async function start() {
+    state = await api("state");
+    check(state.simulator && state.bridge && !state.watch && !state.follow);
+    const previous = state.round;
+    await expect("round", {}, "READY");
+    state = await api("state");
+    check(state.round && state.round !== previous && !state.pending && !state.logged);
+    await expect("intent", {text:"Focus for 25 minutes"}, "FOCUS");
+    scene(1, "Just one more video…", "You started a focus session. Now you’re scrolling again.", "▶");
+    await api("demo", {signal:"video"});
+    let nudged = false;
+    for (let attempt = 0; attempt < 24 && !nudged; attempt++) {
+      await wait(450);
+      const current = await api("state");
+      check(current.round === state.round);
+      nudged = current.events.some(e => e.action === "distracted_app" &&
+        e.verdict === "NUDGE" && e.outcome?.status === "SIMULATED" && e.outcome.returned_home === true);
+    }
+    check(nudged);
+    scene(1, "Clamp shakes its head.", "Eh, one video became five already. Back to work?", "!");
+    await wait(4500);
+    await expect("intent", {text:"Remind me about A in one minute"}, "SCHEDULED");
+    scene(2, "Reminder set.", "I’ll remind you to check box A in one minute. Let’s check early.");
+    await wait(5100);
+    await expect("observe", {item:"B",zone:"ACTIVE"}, "WRONG");
+    scene(2, "Wrong box.", "That’s B. The reminder says A. I haven’t logged anything.", "B");
+    await wait(4400);
+    const seen = await expect("observe", {item:"A",zone:"ACTIVE"}, "PENDING");
+    scene(2, "That’s box A.", "Seeing the box isn’t enough. Did you finish the mock check?");
+    check(seen.id);
+    offer("Yes, log A", "Confirms an empty-box rehearsal only.", () => finish(seen.id));
+  }
+  async function finish(observation) {
+    await expect("confirm", {observation,completed:true}, "CONFIRMED");
+    await expect("decide", {item:"A"}, "INTERVENE");
+    const record = await api("state");
+    check(record.round === state.round && record.logged && !record.due);
+    scene(2, "Already logged.", "You asked for A again. I remember your check at " + clock(record.logged) + " Singapore time.");
+    await wait(5400);
+    scene(3, "“Kaya toast, please.”", "You’re still on a call. I’ll check the lunch box.", "?");
+    await wait(3800);
+    await expect("snack-sample", {item:"TUNA_SANDWICH"}, "SNACK_SEEN");
+    const refused = await expect("prepare-kaya", {dip:true}, "CHECK");
+    check(!refused.outcome);
+    scene(3, "Hold the tuna.", "That’s tuna. Kaya is still on the menu.", "T");
+    await wait(3600);
+    await expect("snack-sample", {item:"KAYA_TOAST"}, "SNACK_SEEN");
+    scene(3, "Kaya toast found.", "Let’s try the lid, a dry dip and a careful trip to the tray.", "K");
+    const transfer = await api("prepare-kaya", {dip:true});
+    check(trayVerified(transfer, true));
+    await wait(4700);
+    scene(3, "Toast on the tray.", "Kaya toast with dip. Five-star service, zero thumbs.", "✓");
+    offer("Replay demo", "Simulation complete · Lid opened, base stayed in place, gripper withdrew. Replay archives this round.", start);
+  }
+  const initial = await api("state");
+  if (!initial.simulator || !initial.bridge || initial.watch || initial.follow) {
+    el("tourNote").textContent = "Start the simulator without app monitoring or a live connection, then reload.";
+  } else offer("Start Demo", el("tourNote").textContent, start);
+  if (window.parent !== window) window.parent.postMessage("tour-ready", consoleOrigin);
+}
+
+if (location.hash === "#tour") {
+  guidedTour().catch(() => {
+    el("tourNote").textContent = "The simulator is offline. Reload once it’s running.";
+  });
+} else {
+  loop();
+}

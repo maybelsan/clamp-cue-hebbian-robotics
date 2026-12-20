@@ -241,7 +241,9 @@ async function render(options: RenderOptions): Promise<BarkManifest> {
   const log = options.log ?? ((line: string) => console.log(`[barks] ${line}`));
   const started = performance.now();
   await mkdir(CACHE_DIR, { recursive: true });
-  const apiKey = options.apiKey ?? process.env.OPENAI_API_KEY?.trim();
+  // Desk startup can use cached clips but must not start a paid voice session.
+  const apiKey =
+    process.env.GATEKEEP_DESK === '1' ? undefined : (options.apiKey ?? process.env.OPENAI_API_KEY?.trim());
   const client = apiKey ? new OpenAI({ apiKey, maxRetries: 2, timeout: 30000 }) : undefined;
   const jobs = Object.entries(BARK_LINES).flatMap(([state, lines]) =>
     lines.map((text, i) => ({ state, text, id: `${state}-${String(i + 1).padStart(2, '0')}` })),

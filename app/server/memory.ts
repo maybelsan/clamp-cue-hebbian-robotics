@@ -5,7 +5,8 @@
 
 const URL_ = process.env.SUPABASE_URL?.replace(/\/$/, '');
 const KEY = process.env.SUPABASE_KEY;
-export const memoryEnabled = Boolean(URL_ && KEY && !URL_.includes('your-project'));
+export const memoryEnabled =
+  process.env.GATEKEEP_DESK !== '1' && Boolean(URL_ && KEY && !URL_.includes('your-project'));
 const TAG = '[Clamp]';
 
 const ITEM: Record<string, string> = {
