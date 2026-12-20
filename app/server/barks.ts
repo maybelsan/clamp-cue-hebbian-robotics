@@ -52,6 +52,12 @@ const STATE_STYLE: Record<string, string> = {
   sleepy: 'Tone: loud, snapping someone awake.',
   back_to_work: 'Tone: proud auntie, delighted.',
   working: 'Tone: warm and cheeky encouragement.',
+  help: 'Tone: cheerful and can-do, already moving.',
+  reminder_water: 'Tone: cheeky nagging auntie.',
+  // Medication lines override the cheeky base style: health is never the punchline.
+  reminder_medication:
+    'Tone: drop the cheekiness; gentle, warm, calm and clear, like a caring nurse. Not joking.',
+  reminder_stretch: 'Tone: upbeat coach.',
 };
 const MAX_ATTEMPTS = 5;
 const BUDGET_MS = 1400; // accept the first take at or under this
@@ -119,6 +125,38 @@ export const BARK_LINES: Record<string, string[]> = {
     'Shiok, keep going.',
     'Can, can, continue.',
     'Five PM coming, jia you!',
+  ],
+  // HELP mode (CONTRACT §6): instant ack when a task starts, and timer reminders.
+  help: [
+    'On it lah.',
+    'Wait ah, coming.',
+    'Okay, okay, I go.',
+    'Leave it to me.',
+    'One arm, full service.',
+    'Coming, boss.',
+  ],
+  reminder_water: [
+    'Oi, drink water!',
+    'Water time, lah.',
+    'Hydrate, please.',
+    'Drink water, can?',
+    'Sip sip, go.',
+    'Your water is lonely.',
+  ],
+  reminder_medication: [
+    'Medicine time, ah.',
+    'Time for your medicine.',
+    'Medication reminder.',
+    'Your medicine is due.',
+    'Gentle reminder: medicine.',
+    'Don’t forget your medicine.',
+  ],
+  reminder_stretch: [
+    'Stand up, stretch!',
+    'Stretch break, lah.',
+    'Up, up, stretch!',
+    'Shoulders down, stretch.',
+    'Your back says stretch.',
   ],
 };
 

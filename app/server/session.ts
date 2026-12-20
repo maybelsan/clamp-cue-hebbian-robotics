@@ -4,6 +4,9 @@ import type { ConsoleEvent, Mode } from '../shared/types.ts';
 import type { Settings } from './config.ts';
 import type { Gateway, Sideband } from './openai.ts';
 import { backendInstructions, director } from './director.ts';
+import { executeTool, toolDefinitions } from './tools.ts';
+
+const TOOL_NAMES = new Set(toolDefinitions.map((t) => t.name));
 import { logEvent } from './sessionLog.ts';
 import type { LiveHook } from './director.ts';
 import { publicError, SampleError } from './errors.ts';
@@ -19,6 +22,7 @@ import type { FunctionOutput, WireEvent } from './protocol.ts';
 
 const MAX_DELEGATIONS = 8;
 const MAX_TOOL_ROUNDS = 3;
+const MAX_TOOL_CALLS = 24;
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const text = (value: unknown, max = 512) => (typeof value === 'string' ? value.slice(0, max) : '');
 const number = (value: unknown) =>
@@ -43,7 +47,7 @@ export class LiveSession {
   private calls = new Set<string>();
   private responseIds = new Map<string, string>();
   private completedResponses = new Set<string>();
-  private pending = new Map<string, FunctionOutput[]>();
+  private pending = new Map<string, Promise<FunctionOutput>[]>();
   private rounds = new Map<string, number>();
   private jobs = new Set<Promise<void>>();
   private queue: Promise<void> = Promise.resolve();
@@ -320,22 +324,50 @@ export class LiveSession {
     delegationId: string,
     callId: string,
     name: string,
-    _args: string,
-  ): FunctionOutput | undefined {
+    args: string,
+  ): Promise<FunctionOutput> | undefined {
     if (!callId || this.calls.has(callId)) return;
     this.calls.add(callId);
-    // The buddy exposes no tools; any call is rejected without execution.
-    const result = { error: 'No tools are available in this session.' };
+    const output = (result: unknown): FunctionOutput => ({
+      type: 'function_call_output',
+      call_id: callId,
+      output: JSON.stringify(result),
+    });
+    if (this.calls.size > MAX_TOOL_CALLS || !TOOL_NAMES.has(name)) {
+      const result = { ok: false, reason: 'Tool request was rejected by the session permission limits.' };
+      this.emit({
+        type: 'tool',
+        id: callId,
+        delegationId,
+        name: name.slice(0, 80),
+        arguments: {},
+        result,
+        status: 'failed',
+      });
+      return Promise.resolve(output(result));
+    }
     this.emit({
       type: 'tool',
       id: callId,
       delegationId,
-      name: name.slice(0, 80),
+      name,
       arguments: {},
-      result,
-      status: 'failed',
+      result: null,
+      status: 'running',
     });
-    return { type: 'function_call_output', call_id: callId, output: JSON.stringify(result) };
+    return executeTool(name, args).then(({ arguments: parsed, result }) => {
+      const ok = record(result).ok !== false;
+      this.emit({
+        type: 'tool',
+        id: callId,
+        delegationId,
+        name,
+        arguments: parsed,
+        result,
+        status: ok ? 'completed' : 'failed',
+      });
+      return output(result);
+    });
   }
 
   private receiveResponse(envelope: WireEvent) {
@@ -372,9 +404,9 @@ export class LiveSession {
       this.inputTokens += number(usage.input_tokens);
       this.outputTokens += number(usage.output_tokens);
       this.publishUsage();
-      const outputs = this.pending.get(delegationId) || [];
+      const pendingOutputs = this.pending.get(delegationId) || [];
       this.pending.delete(delegationId);
-      if (outputs.length) {
+      if (pendingOutputs.length) {
         const round = (this.rounds.get(delegationId) || 0) + 1;
         this.rounds.set(delegationId, round);
         if (round > MAX_TOOL_ROUNDS) {
@@ -382,15 +414,19 @@ export class LiveSession {
           void this.stop('Tool-round limit reached');
           return;
         }
-        try {
-          for (const item of boundFunctionOutputs(outputs))
-            this.send(event('response.item.create', { item }));
-          // The whole function-output batch must precede the one continuation.
-          this.send(event('response.create'));
-        } catch {
-          this.failed(delegationId);
-          void this.stop('Tool continuation failed');
-        }
+        // Tools are async (Mabel check, robot task): send the whole batch once all have settled.
+        void Promise.all(pendingOutputs).then((outputs) => {
+          if (this.terminal) return;
+          try {
+            for (const item of boundFunctionOutputs(outputs))
+              this.send(event('response.item.create', { item }));
+            // The whole function-output batch must precede the one continuation.
+            this.send(event('response.create'));
+          } catch {
+            this.failed(delegationId);
+            void this.stop('Tool continuation failed');
+          }
+        });
       } else this.completed(delegationId);
     }
     if (['response.failed', 'response.incomplete', 'response.error'].includes(text(inner.type))) {
@@ -414,7 +450,10 @@ export class LiveSession {
             model: this.settings.backendModel,
             instructions: backendInstructions(),
             input,
-            max_output_tokens: 256,
+            tools: toolDefinitions,
+            tool_choice: 'auto',
+            parallel_tool_calls: false,
+            max_output_tokens: 512,
             store: false,
             include: ['reasoning.encrypted_content'],
           },
@@ -440,9 +479,11 @@ export class LiveSession {
             input.push(item);
           else throw new Error('Unexpected backend output type.');
         }
-        const outputs = calls
-          .map((call) => this.tool(delegationId, call.call_id, call.name, call.arguments))
-          .filter((item): item is FunctionOutput => Boolean(item));
+        const outputs = (
+          await Promise.all(
+            calls.map((call) => this.tool(delegationId, call.call_id, call.name, call.arguments)),
+          )
+        ).filter((item): item is FunctionOutput => Boolean(item));
         if (outputs.length !== calls.length) throw new Error('Duplicate backend tool call.');
         input.push(...boundFunctionOutputs(outputs));
       }

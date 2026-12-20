@@ -281,7 +281,13 @@ export class Director {
       faceX: n('faceX'),
       faceY: n('faceY'),
     };
-    if (tuning.look && this.vision.face && this.state === 'working' && receivedAt - this.lastLook >= 200) {
+    if (
+      tuning.look &&
+      !this.taskRunning &&
+      this.vision.face &&
+      this.state === 'working' &&
+      receivedAt - this.lastLook >= 200
+    ) {
       this.lastLook = receivedAt;
       robot.look(this.vision.faceX, this.vision.faceY);
     }
@@ -400,7 +406,94 @@ export class Director {
     this.evaluate(now);
   }
 
+  // ---- HELP mode (contract section 6): no roasts/gestures while a task runs and for a while after.
+  taskRunning = false;
+  private helpUntil = 0;
+  private reminders = new Map<string, ReturnType<typeof setTimeout>>();
+  get helping() {
+    return this.taskRunning || epoch() < this.helpUntil;
+  }
+  helpBegin(instruction: string) {
+    this.taskRunning = true;
+    robot.cancelLook();
+    const bark = barks?.pickBark('help');
+    if (bark) this.broadcast({ type: 'bark', id: bark.id, state: 'help', text: bark.text, t: Date.now() });
+    this.broadcast({
+      type: 'director',
+      state: this.state,
+      detail: `help: ${instruction.slice(0, 80)}`,
+      t: Date.now(),
+    });
+    logEvent('help', { phase: 'begin', instruction, bark: bark?.text });
+  }
+  helpEnd() {
+    this.taskRunning = false;
+    this.helpUntil = epoch() + (Number(env.BUDDY_HELP_HOLD_MS) || 60000);
+    logEvent('help', { phase: 'end', holdMs: this.helpUntil - epoch() });
+  }
+  // Speak-now line on the sideband (task results, reminders). No-op without a Live session.
+  announce(instruction: string, note?: string) {
+    if (!this.live) return;
+    try {
+      if (note) this.live.append('session.thinking.append', clip(note));
+      this.live.append('session.instructions.append', clip(instruction));
+      logEvent('nudge', { note, instruction, kind: 'announce' });
+    } catch {
+      /* session.ts owns failure handling */
+    }
+  }
+  scheduleReminder(kind: 'water' | 'medication' | 'stretch', minutes: number) {
+    if (this.reminders.size >= 12) return { ok: false, reason: 'Too many reminders already set.' };
+    const id = `rem_${randomUUID().slice(0, 8)}`;
+    const ms = Math.round(minutes * 60000);
+    const timer = setTimeout(() => {
+      this.reminders.delete(id);
+      this.remind(kind);
+    }, ms);
+    timer.unref();
+    this.reminders.set(id, timer);
+    const firesAt = new Date(Date.now() + ms).toISOString();
+    logEvent('reminder', { phase: 'set', id, kind, minutes, firesAt });
+    return { ok: true, id, kind, minutes, fires_at: firesAt };
+  }
+  private remind(kind: string) {
+    const t0 = epoch();
+    const phrase =
+      kind === 'water'
+        ? 'drink some water'
+        : kind === 'medication'
+          ? 'take their medication'
+          : 'stand up and stretch';
+    if (!this.taskRunning) void robot.gesture('point_at_user', t0); // never preempt a running task
+    const bark = barks?.pickBark(`reminder_${kind}`);
+    if (bark)
+      this.broadcast({
+        type: 'bark',
+        id: bark.id,
+        state: `reminder_${kind}`,
+        text: bark.text,
+        t: Date.now(),
+      });
+    this.broadcast({
+      type: 'director',
+      state: this.state,
+      detail: `reminder: ${kind}`,
+      gesture: 'point_at_user',
+      t: Date.now(),
+    });
+    this.announce(
+      `Speak now: remind them to ${phrase}, one line, in character.${bark ? ` You just said "${bark.text}", so don't repeat it.` : ''}`,
+      `A ${kind} reminder the user set just fired.`,
+    );
+    logEvent('reminder', { phase: 'fired', kind, bark: bark?.text });
+  }
+
   private react(state: BuddyState, t0: number, detail: string, renag: boolean) {
+    if (this.helping) {
+      // HELP gate: state still tracked, but no roast bark, gesture or nudge.
+      this.broadcast({ ...this.snapshot(), detail: `${detail} (help gate)` });
+      return;
+    }
     const allowed =
       t0 - (this.lastReact.get(state) || -Infinity) >= (renag ? tuning.renagMs : tuning.cooldownMs) &&
       t0 - this.lastAnyReact >=

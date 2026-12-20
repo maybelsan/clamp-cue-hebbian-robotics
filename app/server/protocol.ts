@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Mode } from '../shared/types.ts';
 import { backendInstructions, frontendInstructions } from './director.ts';
+import { toolDefinitions } from './tools.ts';
 
 export type WireEvent = Record<string, unknown> & { type: string };
 export interface FunctionOutput {
@@ -32,7 +33,10 @@ export function sessionConfiguration(mode: Mode, backendModel: string) {
             responses: {
               model: backendModel,
               instructions: backendInstructions(),
-              max_output_tokens: 256,
+              tools: toolDefinitions,
+              tool_choice: 'auto',
+              parallel_tool_calls: false,
+              max_output_tokens: 512,
             },
           }
         : { type: 'client' },

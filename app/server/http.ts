@@ -14,6 +14,9 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { extname } from 'node:path';
 
+// HELP mode: tools run through Responses delegation, whatever mode the client asked for.
+const delegationMode = (requested: unknown): Mode =>
+  process.env.BUDDY_DELEGATION === 'client' && requested === 'client' ? 'client' : 'responses';
 const BUDDY_STATES = new Set(['working', 'distracted_app', 'phone', 'away', 'sleepy', 'back_to_work']);
 const AUDIO_TYPES: Record<string, string> = {
   '.mp3': 'audio/mpeg',
@@ -312,7 +315,7 @@ export function createHttpApp(
         prepares.push(Date.now());
         const t0 = performance.now();
         const ticket = await gateway.connect(
-          sessionConfiguration(payload.mode as Mode, settings.backendModel),
+          sessionConfiguration(delegationMode(payload.mode), settings.backendModel),
           payload.sdp,
           payload.dcid as number | undefined,
         );
@@ -357,7 +360,7 @@ export function createHttpApp(
         tickets.delete(ticketId);
         owner.operations.add(payload.operationId);
         if (owner.operations.size > 32) owner.operations.delete(owner.operations.values().next().value!);
-        const session = new LiveSession(id, ticket.mode, settings, gateway);
+        const session = new LiveSession(id, delegationMode(ticket.mode), settings, gateway);
         active = session;
         owner.current = { operation: payload.operationId, session };
         sessions.set(session.id, session);
@@ -421,7 +424,7 @@ export function createHttpApp(
       starts.push(Date.now());
       owner.operations.add(payload.operationId);
       if (owner.operations.size > 32) owner.operations.delete(owner.operations.values().next().value!);
-      const session = new LiveSession(id, payload.mode as 'responses' | 'client', settings, gateway);
+      const session = new LiveSession(id, delegationMode(payload.mode), settings, gateway);
       active = session;
       owner.current = { operation: payload.operationId, session };
       sessions.set(session.id, session);

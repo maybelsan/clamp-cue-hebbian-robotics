@@ -125,8 +125,72 @@ export function cameraJpeg(timeoutMs = 1500): Promise<{ bytes: Buffer; frameAgeM
   });
 }
 
-export function stop() {
-  return request('POST', '/stop', {}).catch(() => undefined);
+// HELP mode: RUA agent task. The robot service returns when the task ends, so this uses its
+// own agent and a long timeout (never blocks gesture sockets).
+const taskAgent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+export interface TaskResult {
+  ok: boolean;
+  summary?: string;
+  run_ms?: number;
+  steps?: number;
+}
+export function task(instruction: string, t0 = epoch(), timeoutMs = 240000): Promise<TaskResult> {
+  return new Promise((resolve, reject) => {
+    const payload = JSON.stringify({ instruction, t0 });
+    const req = http.request(
+      {
+        protocol: base.protocol,
+        hostname: base.hostname,
+        port: base.port,
+        path: '/task',
+        method: 'POST',
+        agent: taskAgent,
+        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => {
+          let v: Record<string, unknown> = {};
+          try {
+            v = JSON.parse(Buffer.concat(chunks).toString() || '{}') as Record<string, unknown>;
+          } catch {
+            /* non-JSON */
+          }
+          const ok = (res.statusCode || 500) < 400 && v.ok !== false;
+          resolve({
+            ok,
+            summary:
+              typeof v.summary === 'string'
+                ? v.summary.slice(0, 400)
+                : typeof v.error === 'string'
+                  ? v.error.slice(0, 400)
+                  : ok
+                    ? undefined
+                    : `HTTP ${res.statusCode}`,
+            run_ms: typeof v.run_ms === 'number' ? v.run_ms : undefined,
+            steps: typeof v.steps === 'number' ? v.steps : undefined,
+          });
+        });
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', reject);
+    req.end(payload);
+  });
+}
+
+export function cancelLook() {
+  lookNext = undefined;
+}
+
+export function stop(): Promise<{ ok: boolean; ms: number; error?: string }> {
+  const t0 = epoch();
+  return request('POST', '/stop', {}, 1500).then(
+    (r) => ({ ok: r.ok !== false, ms: epoch() - t0 }),
+    (e: Error) => ({ ok: false, ms: epoch() - t0, error: e.message }),
+  );
 }
 
 let healthy = false;
