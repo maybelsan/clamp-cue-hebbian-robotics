@@ -21,26 +21,30 @@ export interface BarkManifest {
 }
 
 // gpt-4o-mini-tts is the only Speech API model that has `marin` (the Live voice) and
-// takes delivery instructions. https://developers.openai.com/api/docs/guides/text-to-speech
+// takes delivery instructions (used here for the Singaporean accent). https://developers.openai.com/api/docs/guides/text-to-speech
 const TTS_MODEL = process.env.BUDDY_TTS_MODEL?.trim() || 'gpt-4o-mini-tts-2025-12-15';
 const TTS_VOICE = process.env.BUDDY_TTS_VOICE?.trim() || 'marin';
+// The Singlish style reads slowly at 1.0 (A/B on 2 lines x 3 takes: 2.4-4.5 s at 1.0 vs 1.5-1.9 s at 1.3).
+const TTS_SPEED = 1.3;
 const SAMPLE_RATE = 24000; // Speech API `pcm` = 24 kHz, 16-bit signed LE, mono
 const CONCURRENCY = 8;
 const TRIM_VERSION = 'trim2';
 const CACHE_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '.cache', 'barks');
 
-// Plain, literal instructions: "theatrical"/"shout" styles made the model ad-lib laughs and
-// extra words (a 5-word line came back 7 s long). Length is also guarded after rendering.
+// Singlish voice (Felix, 2026-12-20: "make it more singaporean and comically"). The accent comes
+// from the instructions; literal wording keeps the model from ad-libbing (an earlier
+// "theatrical" style turned a 5-word line into 7 s). Length is also guarded after rendering.
 const BASE_STYLE =
-  'Sarcastic, high-energy delivery at a quick pace. Say only these exact words, nothing before or after. ' +
-  'No laughter, sighs, breaths or sound effects. No pauses.';
+  'Accent: Singaporean English with casual Singlish intonation, like a cheeky Singaporean auntie nagging. ' +
+  'Very fast, rapid-fire, clipped delivery; particles like lah, leh, sia, meh are short and punchy. ' +
+  'Say only these exact words, nothing before or after. No laughter, sighs, breaths or sound effects. No pauses.';
 const STATE_STYLE: Record<string, string> = {
-  distracted_app: 'Tone: mock-outraged.',
-  phone: 'Tone: stern but playful.',
-  away: 'Tone: deadpan.',
-  sleepy: 'Tone: loud and snappy.',
-  back_to_work: 'Tone: proud and delighted.',
-  working: 'Tone: warm and cheeky.',
+  distracted_app: 'Tone: mock-outraged auntie catching you red-handed.',
+  phone: 'Tone: stern NS sergeant, but playful.',
+  away: 'Tone: dramatic, feeling left out.',
+  sleepy: 'Tone: loud, snapping someone awake.',
+  back_to_work: 'Tone: proud auntie, delighted.',
+  working: 'Tone: warm and cheeky encouragement.',
 };
 const MAX_ATTEMPTS = 5;
 const BUDGET_MS = 1400; // accept the first take at or under this
@@ -49,60 +53,65 @@ const minMs = (text: string) => Math.max(350, text.split(/\s+/).length * 140);
 
 export const BARK_LINES: Record<string, string[]> = {
   distracted_app: [
-    'Oh, we’re doing this?',
-    'Excuse me?!',
-    'That is not work.',
-    'Wow. Bold choice.',
-    'I saw that tab.',
-    'Eyes on the work!',
-    'Caught you!',
-    'Close that tab!',
+    'Walao, this one work ah?',
+    'Eh, close that tab lah!',
+    'Alamak, caught you sia.',
+    'Wah, very busy hor?',
+    'This one count as work meh?',
+    'Aiyo, again ah?',
+    'Eh hello, wrong tab lah!',
+    'Walao, focus leh!',
+    'Don’t play play ah!',
   ],
   phone: [
-    'Phone down. Now.',
-    'Put it down!',
-    'Oh, the phone again?',
-    'I see that phone!',
-    'Phone’s not your boss.',
-    'Drop it. Slowly.',
-    'Stop scrolling!',
-    'Hey! Phone. Down.',
+    'Eh, phone down lah!',
+    'Phone down, can or not?',
+    'Phone again ah?',
+    'Scroll until die liao.',
+    'Put down, put down!',
+    'Who you texting sia?',
+    'Phone so shiok meh?',
+    'Phone pay CPF ah?',
+    'Oi! Phone, surrender!',
   ],
   away: [
-    'Hello? Anyone?',
-    'And they’re gone.',
-    'Abandoned. Again.',
-    'Cool. I’ll wait.',
-    'I’ll be here. Judging.',
-    'Left me on read.',
-    'The desk misses you.',
+    'Bo jio ah?',
+    'Eh, where you go?',
+    'Go chope seat ah?',
+    'Kopi also bo jio?',
+    'Alamak, gone already.',
+    'Wah, MIA again ah?',
+    'Knock off so early meh?',
+    'Hello? Got people or not?',
   ],
   sleepy: [
-    'Wake up! Hey!',
-    'No naps here!',
-    'Big yawn, big mistake.',
-    'Is this a nap?',
-    'Coffee. Immediately.',
-    'Eyes open, champ.',
-    'Rise and grind!',
+    'Wake up! Kopi time!',
+    'Oi, don’t sleep lah!',
+    'Sian already ah?',
+    'Buay tahan liao?',
+    'Kopi gao, now!',
+    'Wake up! Book in already!',
+    'Don’t sleep, encik watching!',
+    'Big yawn sia!',
   ],
   back_to_work: [
-    'There it is!',
-    'Look who’s back!',
-    'Productive human!',
-    'That’s my human.',
-    'Okay, I see you!',
-    'Welcome back, legend.',
-    'I’m so proud!',
-    'Now we’re cooking.',
+    'Steady lah!',
+    'Wah, like that then can!',
+    'Wah, back already!',
+    'Wah, so power!',
+    'See? Can one what!',
+    'Steady pom pi pi!',
+    'Auntie proud of you!',
+    'Okay, now then correct.',
   ],
   working: [
-    'You’re crushing it.',
-    'Look at you, working.',
-    'Love this for you.',
-    'Typing like a legend.',
-    'Don’t stop now.',
-    'Elite focus.',
+    'Shiok, keep going.',
+    'Steady, steady.',
+    'Wah, very hardworking sia.',
+    'Can, can, continue.',
+    'Like that lah, good!',
+    'Power lah, keep going!',
+    'Five PM coming, jia you!',
   ],
 };
 
@@ -165,7 +174,7 @@ async function render(options: { apiKey?: string; log?: (line: string) => void }
       const job = jobs[index];
       const instructions = `${BASE_STYLE} ${STATE_STYLE[job.state] ?? ''}`.trim();
       const key = createHash('sha256')
-        .update([TTS_MODEL, TTS_VOICE, instructions, job.text, TRIM_VERSION].join('\u0000'))
+        .update([TTS_MODEL, TTS_VOICE, instructions, job.text, TTS_SPEED, TRIM_VERSION].join('\u0000'))
         .digest('hex')
         .slice(0, 20);
       const file = join(CACHE_DIR, `${key}.wav`);
@@ -184,6 +193,7 @@ async function render(options: { apiKey?: string; log?: (line: string) => void }
               input: job.text,
               instructions,
               response_format: 'pcm',
+              speed: TTS_SPEED,
             });
             const bytes = new Uint8Array(await response.arrayBuffer());
             const pcm = trim(new Int16Array(bytes.slice(0, bytes.byteLength & ~1).buffer));
