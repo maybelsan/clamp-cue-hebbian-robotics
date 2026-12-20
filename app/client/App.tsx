@@ -46,7 +46,7 @@ export function App() {
   const [mode, setMode] = useState<'desk' | 'setup' | 'console'>('desk');
   const [configured, setConfigured] = useState<boolean>();
   useEffect(() => {
-    document.title = 'Clamp Cue · Desk companion';
+    document.title = 'Clamp Cue · Operator console';
     fetch('/api/config', { cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) throw new Error();
@@ -347,7 +347,7 @@ function LiveConsole() {
     <div className="app buddy-app">
       <header className="topbar">
         <div className="brand">
-          <span>Clamp Cue · SO-101</span>
+          <span>Clamp · SO-101</span>
           <h1>Clamp is here</h1>
         </div>
         <div className="buddy-chips">

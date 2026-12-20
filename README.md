@@ -2,7 +2,7 @@
 
 ![Clamp Cue — Pick up where you left off.](docs/images/clamp-cue.svg)
 
-**Meet Clamp, the desk robot behind Clamp Cue.** When a call interrupts a task, Clamp can remind you what you confirmed and what’s still open.
+**Clamp Cue is the platform for Clamp, our SO-101 desk robot.** When a call interrupts a task, Clamp can remind you what you confirmed and what’s still open.
 
 We designed Clamp Cue with remote workers, people with disabilities and people in high-pressure roles such as investment banking in mind. You can type a request or use voice. For people with limited reach, the simulation shows how an arm could bring a lightweight container to a nearby tray.
 
