@@ -36,7 +36,14 @@ export function sessionConfiguration(mode: Mode, backendModel: string) {
               tools: toolDefinitions,
               tool_choice: 'auto',
               parallel_tool_calls: false,
-              max_output_tokens: 512,
+              max_output_tokens: Number(process.env.BUDDY_BACKEND_MAX_TOKENS) || 256,
+              // Latency: default reasoning on terra was 5-7 s/call (docs/RESEARCH.md); none ~1.9-2.4 s.
+              ...(process.env.BUDDY_BACKEND_EFFORT !== ''
+                ? { reasoning: { effort: process.env.BUDDY_BACKEND_EFFORT || 'none' } }
+                : {}),
+              ...(process.env.BUDDY_SERVICE_TIER !== ''
+                ? { service_tier: process.env.BUDDY_SERVICE_TIER || 'priority' }
+                : {}),
             },
           }
         : { type: 'client' },

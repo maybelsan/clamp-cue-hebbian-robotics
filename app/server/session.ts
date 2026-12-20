@@ -43,6 +43,8 @@ export class LiveSession {
   private ledger = new TranscriptLedger();
   private seenEvents = new Set<string>();
   private delegations = new Set<string>();
+  private lastUserAt = 0;
+  private delegAt = new Map<string, { t: number; userEnd: number }>();
   private active = new Set<string>();
   private calls = new Set<string>();
   private responseIds = new Map<string, string>();
@@ -266,6 +268,7 @@ export class LiveSession {
       const delta = text(value.delta, 4000),
         startMs = number(value.start_ms),
         endMs = number(value.end_ms);
+      if (role === 'user') this.lastUserAt = Date.now();
       if (this.ledger.add(id || randomUUID(), role, delta, startMs)) {
         this.emit({ type: 'transcript', id: id || randomUUID(), role, text: delta, startMs, endMs });
         logEvent('say', { role, id, text: delta, startMs, endMs });
@@ -294,6 +297,11 @@ export class LiveSession {
         return;
       }
       this.delegations.add(delegationId);
+      {
+        const now = Date.now();
+        this.delegAt.set(delegationId, { t: now, userEnd: this.lastUserAt });
+        if (this.lastUserAt) this.hop('user_end>delegation', now - this.lastUserAt);
+      }
       this.active.add(delegationId);
       if (typeof d.response_id === 'string') this.responseIds.set(d.response_id, delegationId);
       this.emit({
@@ -355,7 +363,17 @@ export class LiveSession {
       result: null,
       status: 'running',
     });
+    const toolT0 = Date.now();
+    const dg = this.delegAt.get(delegationId);
+    if (dg) {
+      this.hop('delegation>tool', toolT0 - dg.t, name);
+      if (dg.userEnd) this.hop('user_end>tool', toolT0 - dg.userEnd, name);
+    }
     return executeTool(name, args).then(({ arguments: parsed, result }) => {
+      director.latency(`tool_call_ms:${name}`, Date.now() - toolT0);
+      this.hop('tool_exec', Date.now() - toolT0, name);
+      const acc = record(result).accepted_ms ?? record(result).acceptedMs;
+      if (typeof acc === 'number') this.hop('tool>robot_accept', acc, name);
       const ok = record(result).ok !== false;
       this.emit({
         type: 'tool',
@@ -368,6 +386,12 @@ export class LiveSession {
       });
       return output(result);
     });
+  }
+
+  private hop(hop: string, ms: number, tool?: string) {
+    const v = Math.round(ms);
+    director.latency(hop, v);
+    logEvent('hop', { hop, ms: v, ...(tool ? { tool } : {}) });
   }
 
   private receiveResponse(envelope: WireEvent) {

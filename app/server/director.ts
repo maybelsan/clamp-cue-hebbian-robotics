@@ -2,6 +2,7 @@
 // On a transition the hot path fires robot gesture, bark push and Live nudges with no awaits.
 import { randomUUID } from 'node:crypto';
 import { logEvent } from './sessionLog.ts';
+import * as fp from './fastpath.ts';
 import { memoryNote, remember } from './memory.ts';
 import * as robot from './robotClient.ts';
 import type { Signal } from './signals.ts';
@@ -43,17 +44,26 @@ const num = (key: string, demo: number, normal: number) => {
 export const tuning = {
   demo: DEMO,
   enterMs: {
-    distracted_app: num('BUDDY_DISTRACTED_MS', 2000, 8000),
-    phone: num('BUDDY_PHONE_MS', 1500, 5000),
-    away: num('BUDDY_AWAY_MS', 2500, 10000),
+    // Sustained before any reaction (interruption policy): phone flaps every 2-6 s otherwise.
+    distracted_app: num('BUDDY_DISTRACTED_MS', 10000, 10000),
+    phone: num('BUDDY_PHONE_MS', 8000, 8000),
+    away: num('BUDDY_AWAY_MS', 15000, 15000),
     sleepy_yawn: num('BUDDY_YAWN_MS', 250, 600),
     sleepy_idle: num('BUDDY_SLEEPY_IDLE_S', 40, 180) * 1000,
   },
-  exitMs: num('BUDDY_EXIT_MS', 700, 2000), // all-clear hysteresis before back_to_work
+  exitMs: num('BUDDY_EXIT_MS', 3000, 3000), // all-clear hysteresis before back_to_work
   settleMs: num('BUDDY_SETTLE_MS', 2500, 4000), // back_to_work -> working
   cooldownMs: num('BUDDY_COOLDOWN_MS', 6000, 45000), // per state, between reactions
   globalCooldownMs: num('BUDDY_GLOBAL_COOLDOWN_MS', 2000, 8000), // any reaction
-  renagMs: num('BUDDY_RENAG_MS', 10000, 60000), // repeat roast while still in a bad state
+  renagMs: num('BUDDY_RENAG_MS', 90000, 120000), // repeat roast while still in a bad state
+  // ---- interruption policy ("knows when to talk")
+  celebrateMs: num('BUDDY_CELEBRATE_MIN_MS', 60000, 60000), // return is silent unless distraction lasted this long
+  roastBudgetMs: num('BUDDY_ROAST_BUDGET_MS', 90000, 90000), // max 1 proactive roast per window
+  userQuietMs: num('BUDDY_USER_QUIET_MS', 20000, 20000), // quiet after any user transcript
+  assistantQuietMs: num('BUDDY_ASSISTANT_QUIET_MS', 10000, 10000), // quiet after Clamp audio
+  armQuietMs: num('BUDDY_ARM_QUIET_MS', 30000, 30000), // quiet after any arm tool / fast-path action
+  nudgeMinMs: num('BUDDY_NUDGE_MIN_MS', 20000, 20000), // Live context updates, coalesced
+  greetMinMs: num('BUDDY_GREET_MIN_MS', 600000, 600000), // greet at most once per window (reconnects)
   visionStaleMs: num('BUDDY_VISION_STALE_MS', 4000, 4000),
   look: env.BUDDY_LOOK !== '0',
   // Where Live nudges go: 'sideband' (server WSS to api.openai.com) or 'datachannel'
@@ -180,9 +190,12 @@ export function loadSiblings() {
       return undefined;
     });
 }
+const SILENCE_RULE = `
+When to talk: developer notes that start with "Optional" are context, not orders. You may choose silence; only speak if it is genuinely funny and the user is not busy talking to you. Never interrupt the user, never celebrate small returns to work, never repeat yourself.`;
 export function frontendInstructions() {
-  return persona.frontend || BUDDY_FALLBACK_FRONTEND;
+  return (persona.frontend || BUDDY_FALLBACK_FRONTEND) + SILENCE_RULE;
 }
+let lastGreetAt = -Infinity;
 export function backendInstructions() {
   return (
     persona.backend || 'Answer briefly and with humor. Return one or two sentences the voice model can say.'
@@ -237,6 +250,16 @@ export class Director {
   private audioSince?: number;
   private lastLook = 0;
   private holdUntil = 0;
+  clock: () => number = epoch; // injectable for scripts/director-policy-test.mjs
+  // interruption policy state
+  private episodeStart = 0; // first bad state of the current distraction episode
+  private episodeBarked = false; // only the first reaction per episode gets a bark + gesture
+  private lastEpisodeMs = 0;
+  private lastRoastAt = -Infinity;
+  private lastNudgeAt = -Infinity;
+  private lastUserTextAt = -Infinity;
+  private ctxPending?: string;
+  private ctxTimer?: ReturnType<typeof setTimeout>;
   // inputs
   private vision = {
     t: 0,
@@ -305,7 +328,7 @@ export class Director {
   }
   // Manual trigger (debug/demo): hold the forced state briefly before the rules take over again.
   force(state: BuddyState) {
-    const now = epoch();
+    const now = this.clock();
     this.holdUntil = now + (Number(env.BUDDY_FORCE_HOLD_MS) || 3000);
     this.transition(state, now, 'forced', 0);
   }
@@ -325,7 +348,7 @@ export class Director {
     };
     return { on, distraction };
   }
-  private evaluate(now = epoch()) {
+  private evaluate(now = this.clock()) {
     clearTimeout(this.timer);
     this.timer = undefined;
     const { on, distraction } = this.conds(now);
@@ -379,7 +402,7 @@ export class Director {
       if (now >= due) this.transition('working', now, 'settled', 0);
       else next = Math.min(next, due);
     }
-    if (next < Infinity) this.timer = setTimeout(() => this.evaluate(), Math.max(0, next - epoch()));
+    if (next < Infinity) this.timer = setTimeout(() => this.evaluate(), Math.max(0, next - this.clock()));
   }
 
   private situation(state: BuddyState, now: number): Situation {
@@ -395,6 +418,11 @@ export class Director {
 
   private transition(state: BuddyState, now: number, detail: string, triggerLagMs: number) {
     const prev = this.state;
+    if (BAD.has(state) && !BAD.has(prev)) {
+      this.episodeStart = now;
+      this.episodeBarked = false;
+    }
+    if (state === 'back_to_work') this.lastEpisodeMs = Math.max(0, now - this.episodeStart - tuning.exitMs);
     this.state = state;
     this.enteredAt = now;
     this.detail = detail;
@@ -411,7 +439,7 @@ export class Director {
   private helpUntil = 0;
   private reminders = new Map<string, ReturnType<typeof setTimeout>>();
   get helping() {
-    return this.taskRunning || epoch() < this.helpUntil;
+    return this.taskRunning || this.clock() < this.helpUntil;
   }
   private taskGen = 0;
   // Returns a generation id; helpEnd/isCurrentTask ignore tasks that were stopped meanwhile.
@@ -432,9 +460,9 @@ export class Director {
   }
   // Operator pause: no roasts/gestures/nudges for `ms` (tasks still allowed).
   pause(ms: number) {
-    this.helpUntil = Math.max(this.helpUntil, epoch() + ms);
+    this.helpUntil = Math.max(this.helpUntil, this.clock() + ms);
     logEvent('help', { phase: 'pause', ms });
-    return Math.round(this.helpUntil - epoch());
+    return Math.round(this.helpUntil - this.clock());
   }
   isCurrentTask(gen: number) {
     return gen === this.taskGen;
@@ -442,8 +470,8 @@ export class Director {
   helpEnd(gen = this.taskGen) {
     if (gen !== this.taskGen) return; // stopped: the gate was already cleared
     this.taskRunning = false;
-    this.helpUntil = epoch() + (Number(env.BUDDY_HELP_HOLD_MS) || 60000);
-    logEvent('help', { phase: 'end', holdMs: this.helpUntil - epoch() });
+    this.helpUntil = this.clock() + (Number(env.BUDDY_HELP_HOLD_MS) || 60000);
+    logEvent('help', { phase: 'end', holdMs: this.helpUntil - this.clock() });
   }
   // Stop motion now and clear the HELP gate (roasts may resume). Always allowed.
   stopRobot(source: string) {
@@ -487,7 +515,7 @@ export class Director {
     return { ok: true, id, kind, minutes, fires_at: firesAt };
   }
   private remind(kind: string) {
-    const t0 = epoch();
+    const t0 = this.clock();
     const phrase =
       kind === 'water'
         ? 'drink some water'
@@ -518,24 +546,90 @@ export class Director {
     logEvent('reminder', { phase: 'fired', kind, bark: bark?.text });
   }
 
-  private react(state: BuddyState, t0: number, detail: string, renag: boolean) {
-    if (this.helping) {
-      // HELP gate: state still tracked, but no roast bark, gesture or nudge.
-      this.broadcast({ ...this.snapshot(), detail: `${detail} (help gate)` });
+  // Interruption policy: why Clamp should stay quiet right now ('' = may react).
+  private quietReason(state: BuddyState, t0: number, renag: boolean, liveOnly: boolean): string {
+    if (this.taskRunning) return 'task_running';
+    if (this.helping) return 'help_gate'; // post-task hold or operator pause
+    if (fp.recentArm(tuning.armQuietMs)) return 'recent_arm';
+    if (state === 'back_to_work' && this.lastEpisodeMs < tuning.celebrateMs) return 'short_return';
+    if (t0 - this.lastUserTextAt < tuning.userQuietMs) return 'user_talking';
+    if (this.lastAudioAt !== undefined && t0 - this.lastAudioAt < tuning.assistantQuietMs)
+      return 'assistant_speaking';
+    if (BAD.has(state) && t0 - this.lastRoastAt < tuning.roastBudgetMs) return 'roast_budget';
+    if (t0 - (this.lastReact.get(state) || -Infinity) < (renag ? tuning.renagMs : tuning.cooldownMs))
+      return 'cooldown';
+    if (t0 - this.lastAnyReact < tuning.globalCooldownMs) return 'global_cooldown';
+    if (liveOnly && (!this.live || t0 - this.lastNudgeAt < tuning.nudgeMinMs))
+      return this.live ? 'nudge_rate' : 'no_live';
+    return '';
+  }
+  private suppress(state: BuddyState, reason: string, detail: string, t0: number, renag: boolean) {
+    if (renag) this.lastReact.set(state, t0); // consume the re-nag slot (no per-frame retries)
+    logEvent('suppressed', { state, reason, detail, renag });
+    this.broadcast({ ...this.snapshot(), detail: `${detail} (quiet: ${reason})` });
+    // Live still learns the situation, as a coalesced, rate-limited context note (never a speak order).
+    if (!renag && this.live)
+      try {
+        this.sendContext(persona.contextNote(this.situation(state, t0)), t0);
+      } catch {
+        /* persona failure: skip the note */
+      }
+  }
+  // Context-only note to Live, <= 1 per nudgeMinMs; within the window the latest note wins.
+  private sendContext(note: string, t0: number) {
+    if (!this.live) return;
+    const wait = this.lastNudgeAt + tuning.nudgeMinMs - t0;
+    if (wait <= 0) {
+      this.ctxPending = undefined;
+      this.lastNudgeAt = t0;
+      try {
+        this.live.append('session.thinking.append', clip(note));
+        logEvent('nudge', { note, kind: 'context' });
+      } catch {
+        /* session.ts owns failure handling */
+      }
       return;
     }
-    const allowed =
-      t0 - (this.lastReact.get(state) || -Infinity) >= (renag ? tuning.renagMs : tuning.cooldownMs) &&
-      t0 - this.lastAnyReact >=
-        (state === 'back_to_work' ? Math.min(1200, tuning.globalCooldownMs) : tuning.globalCooldownMs);
-    if (!allowed) {
-      this.broadcast({ ...this.snapshot(), detail: `${detail} (cooldown)` });
+    this.ctxPending = note;
+    this.ctxTimer ??= setTimeout(() => {
+      this.ctxTimer = undefined;
+      const n = this.ctxPending;
+      if (n) this.sendContext(n, this.clock());
+    }, wait);
+    this.ctxTimer.unref?.();
+  }
+
+  private react(state: BuddyState, t0: number, detail: string, renag: boolean) {
+    // First reaction to a new distraction: bark + gesture + Live follow-up. Everything else
+    // (re-nags, state changes within an episode, long-return line) is Live-only and optional.
+    const firstOfEpisode = BAD.has(state) && !renag && !this.episodeBarked;
+    const liveOnly = !firstOfEpisode;
+    const why = this.quietReason(state, t0, renag, liveOnly);
+    if (why) {
+      this.suppress(state, why, detail, t0, renag);
       return;
     }
     this.lastReact.set(state, t0);
     this.lastAnyReact = t0;
+    if (BAD.has(state)) this.lastRoastAt = t0;
     const streak = this.streak.get(state) || 0; // prior reactions to this state this run
     this.streak.set(state, streak + 1);
+    if (liveOnly) {
+      this.broadcast({ type: 'director', state, detail, t: Date.now() });
+      logEvent('react', { state, renag, live: true, liveOnly: true });
+      const s: Situation = { ...this.situation(state, t0), streak };
+      const ask =
+        state === 'back_to_work'
+          ? `Optional: the user is back after ${Math.round(this.lastEpisodeMs / 1000)} s away from work. At most one short line, or stay silent.`
+          : `Optional: ${persona.roastNudge(s).replace(/^Speak now,?\s*/i, '')} Only speak if it is genuinely funny and the user is not busy talking to you; otherwise stay silent.`;
+      try {
+        this.nudge(clip(`${persona.contextNote(s)} ${memoryNote(state)}`), clip(ask), t0);
+      } catch (error) {
+        console.warn(`[director] live nudge failed: ${error instanceof Error ? error.message : 'error'}`);
+      }
+      return;
+    }
+    this.episodeBarked = true;
     const list = GESTURES[state];
     const gestureName = list[streak % list.length];
     // (a) robot first: its network I/O starts before anything else.
@@ -559,12 +653,18 @@ export class Director {
         console.warn(`[director] live nudge failed: ${error instanceof Error ? error.message : 'error'}`);
       }
     }
-    this.latency('decide', epoch() - t0);
+    this.latency('decide', this.clock() - t0);
   }
 
   // thinking + instructions back to back (no awaits) on the chosen path.
   private nudge(note: string, instruction: string, t0: number) {
     if (!this.live) return;
+    if (t0 - this.lastNudgeAt < tuning.nudgeMinMs) {
+      logEvent('suppressed', { state: this.state, reason: 'nudge_rate', detail: 'live follow-up' });
+      return;
+    }
+    this.lastNudgeAt = t0;
+    this.ctxPending = undefined; // this nudge carries the latest context
     let noteId = '',
       nudgeId = '';
     if (tuning.nudgePath === 'datachannel' && this.hasBrowser()) {
@@ -597,13 +697,14 @@ export class Director {
     logEvent('nudge', { note, instruction });
   }
   private lastUserSpeech: number | undefined;
+  private lastAudioAt: number | undefined;
   private dcPending = new Map<string, { t0: number; type: string; content: string }>();
   // Browser ack for a forwarded data-channel event; ok:false -> resend on the sideband.
   onLiveSent(eventId: string, ok: boolean) {
     const p = this.dcPending.get(eventId);
     if (!p) return;
     this.dcPending.delete(eventId);
-    if (ok) this.latency('live_dc_sent', epoch() - p.t0);
+    if (ok) this.latency('live_dc_sent', this.clock() - p.t0);
     else if (this.live)
       this.live.append(p.type as 'session.thinking.append' | 'session.instructions.append', p.content);
     if (this.dcPending.size > 64) this.dcPending.clear();
@@ -616,16 +717,19 @@ export class Director {
   // -- Live session wiring (session.ts)
   attachLive(hook: LiveHook) {
     this.live = hook;
-    const now = epoch();
+    const now = this.clock();
     try {
       const note = clip(persona.contextNote(this.situation(this.state, now)));
       const greet =
-        env.BUDDY_GREET === '0'
+        env.BUDDY_GREET === '0' || now - lastGreetAt < tuning.greetMinMs
           ? ''
           : `Speak now: greet the user with one short cheeky sentence. You are ${persona.name || 'their desk buddy robot'}, the robot arm on their desk, and you are watching them work.`;
       // Always sideband here: the browser data channel may not be open yet.
       hook.append('session.thinking.append', note);
-      if (greet) hook.append('session.instructions.append', greet);
+      if (greet) {
+        lastGreetAt = now;
+        hook.append('session.instructions.append', greet);
+      }
     } catch {
       /* session.ts owns failure handling */
     }
@@ -634,35 +738,116 @@ export class Director {
     if (this.live === hook) this.live = undefined;
     this.pendingAcks.clear();
   }
+  // ---- voice fast path (BUDDY_FASTPATH=0 disables): act on partial transcript, before gpt-live delegates
+  private fpText = '';
+  private fpFirst = 0;
+  private fpLast = 0;
+  private fpFired = new Set<string>();
+  private fpLastNudge?: { dx: number; dy: number; dz: number };
+  private fpStopUntil = 0;
+  private fpStopped = false;
+  private fpTimer?: ReturnType<typeof setTimeout>;
+  private fastPath(delta: string) {
+    const now = this.clock();
+    if (!this.fpText || now - this.fpLast > 1500) {
+      this.fpText = '';
+      this.fpFirst = now;
+      this.fpFired.clear();
+      this.fpStopped = false;
+    }
+    this.fpLast = now;
+    this.fpText += delta;
+    // Voice safety net: stop words (on the accumulated text, so split deltas still match) stop the arm
+    // while a task runs or after any recent arm action; then lock the fast path out for 3 s.
+    if (!this.fpStopped && (this.taskRunning || fp.recentArm()) && fp.STOP_RE.test(this.fpText)) {
+      this.fpStopped = true;
+      this.fpStopUntil = now + 3000;
+      this.fpText = '';
+      if (this.fpTimer) clearTimeout(this.fpTimer);
+      void this.stopRobot('voice_keyword');
+      return;
+    }
+    if (!fp.FASTPATH_ON || now < this.fpStopUntil) return;
+    // Skip a trailing partial word ("up" of "upset"); a 120 ms quiet-gap timer re-parses the full text.
+    if (this.fpTimer) clearTimeout(this.fpTimer);
+    const cut = this.fpText.search(/[\s.,!?;:]\S*$/);
+    this.fpScan(cut > 0 ? this.fpText.slice(0, cut) : '');
+    this.fpTimer = setTimeout(() => this.fpScan(this.fpText), 120);
+  }
+  private fpScan(text: string) {
+    const now = this.clock();
+    if (!text || this.taskRunning || now < this.fpStopUntil) return;
+    const t = text.toLowerCase();
+    if (!fp.hasName(t, persona.name) && !fp.recentArm(8000)) return;
+    for (const c of fp.parse(t, this.fpLastNudge)) {
+      if (this.fpFired.has(c.key)) continue;
+      this.fpFired.add(c.key);
+      const fire = this.clock();
+      logEvent('hop', { hop: 'user_word>fastpath_fire', ms: Math.round(fire - this.fpFirst), cmd: c.key });
+      let p: Promise<Record<string, unknown> | { acceptedMs?: number; ok: boolean }>;
+      if (c.kind === 'home') {
+        fp.recordFast('go_home', '');
+        p = robot.home();
+      } else if (c.kind === 'gesture') {
+        fp.recordFast('gesture', c.name);
+        p = robot.gesture(c.name, fire);
+      } else {
+        const a = { dx_mm: c.dx, dy_mm: c.dy, dz_mm: c.dz, grip: c.grip };
+        fp.recordFast('nudge', fp.nudgeSig(a));
+        if (c.dx || c.dy || c.dz) this.fpLastNudge = { dx: c.dx, dy: c.dy, dz: c.dz };
+        p = robot.nudge({ dx_mm: c.dx, dy_mm: c.dy, dz_mm: c.dz, ...(c.grip ? { grip: c.grip } : {}) });
+      }
+      void p.then((r) => {
+        const acc =
+          (r as { accepted_ms?: number; acceptedMs?: number }).accepted_ms ??
+          (r as { acceptedMs?: number }).acceptedMs;
+        logEvent('hop', {
+          hop: 'fastpath_fire>robot_accepted',
+          ms: Math.round(this.clock() - fire),
+          accepted_ms: acc,
+          ok: (r as { ok?: boolean }).ok,
+        });
+      });
+      try {
+        this.live?.append(
+          'session.thinking.append',
+          `FAST PATH already did: ${c.label}. Do not repeat it; just give a short quip.`,
+        );
+      } catch {
+        /* session.ts owns failure handling */
+      }
+    }
+  }
   onLiveEvent(value: Record<string, unknown>) {
     const type = value.type;
     if (type === 'session.input_transcript.delta') {
-      this.lastUserSpeech = epoch();
-      // Voice safety net: "stop" while a task runs stops the arm without waiting for the model.
-      if (
-        this.taskRunning &&
-        typeof value.delta === 'string' &&
-        /\b(stop|berhenti|freeze|cancel|enough)\b/i.test(value.delta)
-      )
-        void this.stopRobot('voice_keyword');
-    } else if (type === 'session.output_audio.delta' && this.lastUserSpeech !== undefined) {
-      const gap = epoch() - this.lastUserSpeech;
-      this.lastUserSpeech = undefined;
-      if (gap < 15000) {
-        this.latency('turn_gap', gap);
-        logEvent('turn_gap', { ms: Math.round(gap) });
+      // Late transcript deltas during/just after a reply must not re-arm the turn timer.
+      if (this.lastAudioAt === undefined || this.clock() - this.lastAudioAt > 3000)
+        this.lastUserSpeech = this.clock();
+      this.lastUserTextAt = this.clock();
+      if (typeof value.delta === 'string') this.fastPath(value.delta);
+    } else if (type === 'session.output_audio.delta') {
+      if (this.lastUserSpeech !== undefined) {
+        const gap = this.clock() - this.lastUserSpeech;
+        this.lastUserSpeech = undefined;
+        if (gap < 15000) {
+          this.latency('turn_gap', gap);
+          logEvent('turn_gap', { ms: Math.round(gap) });
+        }
       }
+      this.lastAudioAt = this.clock();
+      this.fpText = '';
     }
     if (type === 'session.output_audio.delta') {
       if (this.audioSince !== undefined) {
-        this.latency(`live_audio_${tuning.nudgePath}`, epoch() - this.audioSince);
+        this.latency(`live_audio_${tuning.nudgePath}`, this.clock() - this.audioSince);
         this.audioSince = undefined;
       }
       return;
     }
     if (type === 'session.output_transcript.delta') {
       if (this.speechSince !== undefined) {
-        this.latency(`live_text_${tuning.nudgePath}`, epoch() - this.speechSince);
+        this.latency(`live_text_${tuning.nudgePath}`, this.clock() - this.speechSince);
         this.speechSince = undefined;
       }
       return;
@@ -672,7 +857,7 @@ export class Director {
       const pending = this.pendingAcks.get(id);
       if (pending) {
         this.pendingAcks.delete(id);
-        this.latency(pending.hop, epoch() - pending.t0);
+        this.latency(pending.hop, this.clock() - pending.t0);
       }
     }
   }

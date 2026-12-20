@@ -37,12 +37,16 @@ from hebbian_rua.client.contract.server_api import (  # noqa: E402
     Job,
     JobCompiled,
     JobJointsGoal,
+    JobGripper,
     JobMove,
+    JobPoseGoal,
     JobStep,
     JobWaypoint,
 )
+from hebbian_rua.client.contract.server_api import ApproachDirection, GraspOrientation  # noqa: E402
 
-from gestures import GESTURES, look_pose  # noqa: E402
+import keepout  # noqa: E402
+from gestures import GESTURES, HOME, look_pose  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 log = logging.getLogger("robot")
@@ -53,6 +57,21 @@ SPEED_SCALE = float(os.environ.get("GESTURE_SPEED_SCALE", "1"))  # e.g. 0.35 for
 # Cloud only: re-enable the arm after a controller drop brings it back disabled. Off by default;
 # only honoured together with RUA_CLOUD_MOTION_SUPERVISED=yes (enforced at startup above).
 AUTO_REENABLE = TARGET == "cloud" and os.environ.get("RUA_CLOUD_AUTO_REENABLE") == "yes"
+# LIVE DRIVE (/nudge): small relative Cartesian moves driven by the live voice model.
+NUDGE_MAX_MM = 50.0  # per call, per axis
+NUDGE_R_MM = tuple(float(v) for v in os.environ.get("NUDGE_R_MM", "90,260").split(","))  # radius about the PAN axis
+NUDGE_SETTLE_RAD_S = float(os.environ.get("NUDGE_SETTLE_RAD_S", "0.5"))  # start the next nudge below this joint speed
+NUDGE_SWING_DEG = float(os.environ.get("NUDGE_SWING_DEG", "60"))  # max azimuth away from the user direction (keeps pan within ~±110 deg)
+NUDGE_Z_MM = (15.0, 260.0)
+NUDGE_SPEED = float(os.environ.get("NUDGE_MAX_JOINT_SPEED", "0.8"))  # rad/s
+NUDGE_FRAME = os.environ.get("NUDGE_FRAME", "user")  # "user" (default) or "base"
+PAN_AXIS_X_MM = float(os.environ.get("PAN_AXIS_X_MM", "38.8"))
+NUDGE_LOOK_HOLD_S = 15.0
+# "batch" (default) = one pose job per nudge; a new nudge cancels the running one and chains from its
+# TARGET (receding horizon). Sim, 6 nudges at 3 Hz: batch 0/28 stalled samples, full 90 mm; "live" (one RUA
+# interactive job, each nudge = target update) stalled 6-8/28 samples and once fell 15 mm short, so it is opt-in.
+NUDGE_MODE = os.environ.get("NUDGE_MODE", "batch")
+LIVE_IDLE_S = float(os.environ.get("NUDGE_LIVE_IDLE_S", "4"))  # release the arm after this long without nudges  # face-follow stays off this long after a nudge so it doesn't undo it
 GESTURE_DENY = {g for g in os.environ.get("GESTURE_DENY", "").split(",") if g}  # e.g. table_slap until table height is checked
 
 
@@ -85,10 +104,49 @@ def build_job(steps) -> Job:
     return Job(steps=out)
 
 
+SPOTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "spots.json")
+
+
+def load_spots(all_targets: bool = False) -> dict:
+    """spots.json = {"cloud": {NAME: spot}, "sim": {...}}: sim and real-arm spots never mix."""
+    try:
+        with open(SPOTS_FILE) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = {}
+    return data if all_targets else data.get(TARGET, {})
+
+
+def save_spot(name: str, spot: dict) -> None:
+    data = load_spots(all_targets=True)
+    data.setdefault(TARGET, {})[name] = spot
+    tmp = SPOTS_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=1, sort_keys=True)
+    os.replace(tmp, SPOTS_FILE)
+
+
+async def prewarm_fiducials():
+    """Resolve the OpenCV uv env robot/fiducials.py runs in, so the first pick_object locate isn't a cold resolve."""
+    t = time.perf_counter()
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "uv", "run", "--no-project", "--with", "opencv-contrib-python-headless", "--with", "numpy", "python", "-c",
+            "import cv2, numpy; print(cv2.__version__)", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        out, err = await asyncio.wait_for(proc.communicate(), 300)
+        log.info("fiducials env warm (opencv %s) in %.1f s", out.decode().strip() or "?", time.perf_counter() - t)
+    except Exception as e:
+        log.warning("fiducials env pre-warm failed: %s", str(e)[:160])
+
+
 def cloud_token() -> str:
     path = os.path.expanduser("~/.config/rua/cloud-session.json")
     with open(path) as f:
         return json.load(f)["access_token"]
+
+
+class Superseded(Exception):
+    """A newer command (or /stop) arrived while this one waited for the arm."""
 
 
 class Robot:
@@ -111,6 +169,15 @@ class Robot:
         self.arm_health: dict = {"mode": None, "fault": None, "online": False}
         self.controller_dropped = False
         self.task_status: dict = {"state": "idle"}
+        self.task_starting = False
+        self.home_cid: str | None = None
+        self.look_hold_until = 0.0
+        self.last_nudge: dict = {}
+        self.live = None  # native interactive job while live-driving
+        self.live_last = 0.0  # time.time() of the last live update
+        self.nudge_target: tuple[float, list[float], list[float], float] | None = None  # (t, xyz_mm, approach, yaw)
+        self.nudge_z: tuple[float, float] | None = None  # (t, last commanded height mm)
+        self.preview_tools = None
 
     async def start(self):
         if TARGET == "cloud":
@@ -146,6 +213,20 @@ class Robot:
                 if isinstance(out, JobCompiled):
                     self.look_compiled[(ix, iy)] = out.artifact.compilation_id
                     self.sources[out.artifact.compilation_id] = job
+        job = build_job([{"goal": HOME, "via": [], "speed": 1.0, "grip": None}])
+        out = await c.compile_job(job)
+        if isinstance(out, JobCompiled):
+            self.home_cid = out.artifact.compilation_id
+            self.sources[self.home_cid] = job
+        try:  # warm the pose-compile path nudges use (first cloud nudge measured 639 ms cold)
+            st0 = await c.arm(ARM).state()
+            o = st0.tool.orientation
+            await c.compile_job(Job(steps=[JobStep(arms={ARM: JobMove(goal=JobPoseGoal(
+                position=list(st0.tool.position),
+                orientation=GraspOrientation(approach=ApproachDirection(list(o.approach)), jaw_yaw_radians=o.jaw_yaw_radians)),
+                max_joint_speed=NUDGE_SPEED)})]))
+        except Exception as e:
+            log.info("nudge warm-up compile skipped: %s", str(e)[:120])
         log.info("compiled %d gestures + %d look cells in %.0f ms", len(self.compiled), len(self.look_compiled), (time.perf_counter() - t) * 1000)
         # Warm the submit path (TLS/conn/stream already up): one state read.
         await c.state()
@@ -153,6 +234,7 @@ class Robot:
         asyncio.create_task(self._look_loop())
         asyncio.create_task(self._keepalive())
         asyncio.create_task(self._arm_watch())
+        asyncio.create_task(prewarm_fiducials())
 
     async def _keepalive(self):
         """Every 20 s: one HTTP call keeps the pooled connection (TLS on cloud) warm, and the
@@ -208,17 +290,42 @@ class Robot:
                 self.controller_dropped = True
                 self.arm_health = {"mode": "offline", "fault": str(e)[:200], "online": False, "checked_ms": round(now_ms())}
 
+    async def _live_close(self):
+        m, self.live = self.live, None
+        if m is not None:
+            try:
+                await m.finish()  # brake + hold, release the arm
+            except Exception as e:
+                log.debug("live finish: %s", e)
+            if self.run_kind == "nudge":
+                self.run_id, self.run_kind = None, None
+
+    async def _preempt(self):
+        """Free the arm for a new job: end a live job, cancel the running run and wait for its terminal
+        outcome on the stream. One cancel request (not awaited) + one start, instead of the old
+        cancel -> start -> busy -> retry loop (5-7 start round trips on sim, each ~40 ms on RUA Cloud)."""
+        await self._live_close()
+        prev = self.run_id
+        if prev is None:
+            return
+        c = self.client
+        cancel = asyncio.create_task(c.cancel_job_run(prev))
+        cancel.add_done_callback(lambda t: None if t.cancelled() else t.exception())
+        try:
+            await asyncio.wait_for(c.wait_for_job_run(prev), 1.5)
+        except Exception as e:
+            log.debug("preempt wait %s: %s", prev, e)
+
     async def _submit(self, cid: str, purpose: str) -> str:
         """Cancel current run (if any) and submit compiled job. Returns run id."""
         c = self.client
-        prev = self.run_id
-        if prev is not None:
-            try:
-                await c.cancel_job_run(prev)
-            except Exception as e:  # already finished etc.
-                log.debug("cancel %s: %s", prev, e)
+        g = self.gen
+        self.nudge_z = self.nudge_target = None  # gestures/home/look move the arm: nudges re-anchor on the measured pose
+        await self._preempt()
         deadline = time.perf_counter() + 3.0
         while True:
+            if g != self.gen:  # a /stop or newer command arrived while we waited: never start stale motion
+                raise Superseded()
             try:
                 h = await c.start_compiled_job_execution(cid, purpose=purpose)
                 return h.id
@@ -231,20 +338,31 @@ class Robot:
                         cid = out.artifact.compilation_id
                         continue
                 if ("busy" in msg or "reserved" in msg or "conflict" in msg or "409" in msg) and time.perf_counter() < deadline:
-                    await asyncio.sleep(0.005)
+                    await asyncio.sleep(0.02)
                     continue
                 raise
 
+    def offline(self) -> str | None:
+        """Reason the arm can't move right now (controller drop, fault, disabled), else None."""
+        if self.arm_health.get("mode") is not None and not self.arm_health.get("online", True):
+            return f"arm offline ({self.arm_health.get('mode')}), say it is resting"
+        return None
+
     async def gesture(self, name: str, t0: float | None) -> dict:
         t_recv = now_ms()
+        if (why := self.offline()) is not None:
+            return {"ok": False, "name": name, "offline": True, "error": why}
         self.gen += 1
         my_gen = self.gen
         async with self.lock:
             if my_gen != self.gen:  # a newer gesture arrived while we waited: latest wins
-                return {"ok": False, "name": name, "superseded": True}
+                return {"ok": True, "name": name, "superseded": True, "note": "replaced by newer gesture"}
             baseline = await self._joints()
             t_submit = now_ms()
-            run_id = await self._submit(self.compiled[name], name)
+            try:
+                run_id = await self._submit(self.compiled[name], name)
+            except Superseded:
+                return {"ok": True, "name": name, "superseded": True, "note": "replaced by newer command"}
             t_acc = now_ms()
             self.run_id, self.run_kind = run_id, "gesture"
         rec = {
@@ -311,10 +429,10 @@ class Robot:
             cell, self.look_pending = self.look_pending, None
             if cell is None or cell == self.look_cell or cell not in self.look_compiled:
                 continue
-            if self.run_kind in ("gesture", "task"):
-                continue  # ignored while a gesture runs
+            if self.run_kind in ("gesture", "task", "nudge") or time.time() < self.look_hold_until:
+                continue  # ignored while a gesture/task/nudge runs, and shortly after a nudge
             async with self.lock:
-                if self.run_kind in ("gesture", "task"):
+                if self.run_kind in ("gesture", "task", "nudge"):
                     continue
                 try:
                     rid = await self._submit(self.look_compiled[cell], "look")
@@ -331,27 +449,304 @@ class Robot:
             if self.run_id == rid:
                 self.run_id, self.run_kind = None, None
 
-    async def run_task(self, instruction: str, t0: float | None) -> tuple[int, dict]:
+    async def _submit_source(self, job: Job, purpose: str) -> str:
+        """Like _submit, for a one-off job compiled on submission (nudges)."""
+        c = self.client
+        g = self.gen
+        preempted = self.run_id is not None
+        await self._preempt()
+        if preempted:
+            # A cancelled move reports its outcome while the joints still coast; starting the next move then trips
+            # "Feedback tracking error" (sim: every other nudge at 0.3 s spacing). Wait until it has slowed down.
+            end = time.perf_counter() + 0.4
+            while time.perf_counter() < end:
+                cur = c.change_stamp()
+                vel = (await c.arm(ARM).state()).measured_joint_velocities or []
+                if max((abs(v) for v in vel), default=0.0) < NUDGE_SETTLE_RAD_S:
+                    break
+                try:
+                    await asyncio.wait_for(c.wait_for_change(cur), 0.15)
+                except TimeoutError:
+                    pass
+        deadline = time.perf_counter() + 3.0
+        while True:
+            if g != self.gen:
+                raise Superseded()
+            try:
+                return (await c.start_job_execution(job, purpose=purpose)).id
+            except Exception as e:
+                msg = str(e).lower()
+                if ("busy" in msg or "reserved" in msg or "conflict" in msg or "409" in msg) and time.perf_counter() < deadline:
+                    await asyncio.sleep(0.005)
+                    continue
+                raise
+
+    async def nudge(self, a: dict) -> tuple[int, dict]:
+        """LIVE DRIVE: one small move relative to the current tool pose. Returns at RUA acceptance."""
+        t_recv = now_ms()
+        if self.run_kind == "task":
+            return 409, {"ok": False, "error": "a task is running; POST /stop first"}
+        if not self.arm_health.get("online", True) and self.arm_health.get("mode") is not None:
+            return 503, {"ok": False, "offline": True, "error": self.offline() or "arm offline"}
+
+        def num(k, lim):
+            v = float(a.get(k) or 0.0)
+            return max(-lim, min(lim, v))
+
+        u = [num("dx_mm", NUDGE_MAX_MM), num("dy_mm", NUDGE_MAX_MM), num("dz_mm", NUDGE_MAX_MM)]
+        if NUDGE_FRAME == "user":
+            # User frame: +dx toward the user, +dy the user's left, +dz up. The arm's "forward" faces the
+            # user after GESTURE_PAN_OFFSET_DEG, and the user's left is the arm's right.
+            # Measured on sim AND the real arm: Cartesian azimuth about the pan axis = -(pan joint), so the
+            # gesture "forward" (pan joint = PAN_OFFSET) points at azimuth -PAN_OFFSET (+48 deg on the real arm).
+            fx, fy = u[0], -u[1]
+            a_ = math.radians(-PAN_OFFSET)
+            d = [fx * math.cos(a_) - fy * math.sin(a_), fx * math.sin(a_) + fy * math.cos(a_), u[2]]
+        else:  # base frame: +x forward from the base, +y the arm's left
+            d = u
+        dyaw = math.radians(num("yaw_deg", 45.0))
+        grip = {"open": 1.0, "close": 0.0}.get(str(a.get("grip") or "").lower())
+        st = await self.client.arm(ARM).state()  # cached: the SDK keeps the 10 Hz pushed state (0.1 ms)
+        tool = st.tool
+        p0 = [v * 1000.0 for v in tool.position]
+        ap0, yaw0 = list(tool.orientation.approach), tool.orientation.jaw_yaw_radians
+        nt = self.nudge_target
+        if nt is not None and self.run_kind == "nudge" and time.time() - nt[0] < 3.0:
+            # Receding horizon: chain from the last commanded target, not the lagging measured pose.
+            p0, ap0, yaw0 = list(nt[1]), list(nt[2]), nt[3]
+        ax = PAN_AXIS_X_MM  # pan axis sits 38.8 mm in front of the base origin (robot description)
+        az_user = math.radians(-PAN_OFFSET)  # Cartesian azimuth = -(pan joint)
+        swing = math.radians(NUDGE_SWING_DEG)
+        # Height: a move without dz keeps the last COMMANDED height, never a height read back after a limited move
+        # (14:15 real-arm bug: sideways nudges took z 79 -> 260 mm when a limited move left the arm high).
+        za = self.nudge_z
+        z_base = za[1] if (abs(d[2]) < 0.5 and za is not None and time.time() - za[0] < 120) else p0[2]
+        z = min(max(z_base + d[2], NUDGE_Z_MM[0]), NUDGE_Z_MM[1])
+        az0 = math.atan2(p0[1], p0[0] - ax)
+
+        def lateral(scale):
+            x_, y_ = p0[0] + d[0] * scale, p0[1] + d[1] * scale
+            r_, a_ = math.hypot(x_ - ax, y_), math.atan2(y_, x_ - ax)
+            r_ = min(max(r_, NUDGE_R_MM[0]), NUDGE_R_MM[1])
+            da = math.atan2(math.sin(a_ - az_user), math.cos(a_ - az_user))
+            a_ = az_user + max(-swing, min(swing, da))
+            return ax + r_ * math.cos(a_), r_ * math.sin(a_), a_
+
+        x, y, a1 = lateral(1.0)
+        clamped = math.hypot(x - (p0[0] + d[0]), y - (p0[1] + d[1])) > 0.5 or abs(z - (z_base + d[2])) > 0.5
+        moving = any(abs(v) > 0.5 for v in d) or abs(dyaw) > 1e-3
+        if moving:
+            # Keep the tool's orientation relative to the arm: rotate approach + jaw yaw with the pan change.
+            def orient(a_):
+                dth = a_ - az0
+                ap_ = [ap0[0] * math.cos(dth) - ap0[1] * math.sin(dth), ap0[0] * math.sin(dth) + ap0[1] * math.cos(dth), ap0[2]]
+                return ap_, yaw0 + dth + dyaw
+
+            # Only submit a pose RUA can reach EXACTLY (a "limited" pose move runs to whatever the solver found,
+            # which on the real arm was 180 mm higher). Shorten the lateral part instead of changing height.
+            scales = [1.0, 0.75, 0.5, 0.25] + ([0.0] if abs(d[2]) > 0.5 or abs(dyaw) > 1e-3 else [])
+            cands = []
+            spots = load_spots()
+            blocked = None
+            for sc in scales:
+                cx, cy, ca = lateral(sc)
+                why = keepout.violation(cx, cy, spots, PAN_OFFSET, from_xy=(p0[0], p0[1]))
+                if why:  # keep-out: shrink the step like the reach shrink, refuse only if nothing is left
+                    blocked = blocked or why
+                    continue
+                cap, cyaw = orient(ca)
+                cands.append((sc, cx, cy, cap, cyaw))
+            if not cands:
+                return 200, {"ok": False, "keep_out": True, "error": blocked, "from_mm": [round(v) for v in p0]}
+            reach = await self._reachable([((cx, cy, z), cap, cyaw) for _, cx, cy, cap, cyaw in cands])
+            pick = next((c for c, ok in zip(cands, reach) if ok), None)
+            if pick is None:
+                return 200, {"ok": False, "limit": True, "error": "can't reach further that way at this height; try up/down or the other way",
+                             "from_mm": [round(v) for v in p0]}
+            sc, x, y, ap, yaw = pick
+            if sc < 1.0:
+                clamped = True
+            goal = JobPoseGoal(
+                position=[x / 1000.0, y / 1000.0, z / 1000.0],
+                orientation=GraspOrientation(approach=ApproachDirection(ap), jaw_yaw_radians=yaw),
+            )
+            action = JobMove(goal=goal, max_joint_speed=NUDGE_SPEED, gripper_opening=grip)
+        elif grip is not None:
+            action = JobGripper(gripper_opening=grip)
+            self.nudge_target = None  # grip-only: the next move chains from the measured pose
+        else:
+            return 400, {"ok": False, "error": "nothing to do: give dx_mm/dy_mm/dz_mm/yaw_deg or grip"}
+        if moving:
+            self.nudge_target = (time.time(), [x, y, z], ap, yaw)
+            self.nudge_z = (time.time(), z)
+        if NUDGE_MODE == "live" and moving and grip is None:
+            out = await self._live_nudge(goal, t_recv)
+            if out is not None:
+                self.look_hold_until = time.time() + NUDGE_LOOK_HOLD_S
+                out.update({"from_mm": [round(v) for v in p0], "target_mm": [round(x), round(y), round(z)], "clamped": clamped})
+                return 200, out
+            # live update failed: fall through to a batch job
+        job = Job(steps=[JobStep(arms={ARM: action})])
+        self.gen += 1
+        async with self.lock:
+            try:
+                run_id = await self._submit_source(job, "nudge")
+            except Superseded:
+                return 200, {"ok": True, "superseded": True, "note": "replaced by newer command"}
+            self.run_id, self.run_kind = run_id, "nudge"
+        self.look_hold_until = time.time() + NUDGE_LOOK_HOLD_S
+        prev = self.last_nudge.get("outcome")
+        rec = {"run_id": run_id, "t_recv": t_recv, "accepted_ms": round(now_ms() - t_recv, 1)}
+        self.last_nudge = rec
+        asyncio.create_task(self._nudge_done(run_id, rec))
+        out = {
+            "ok": True,
+            "run_id": run_id,
+            "accepted_ms": rec["accepted_ms"],
+            "from_mm": [round(v) for v in p0],
+            "target_mm": [round(x), round(y), round(z)],
+            "clamped": clamped,
+        }
+        if prev:
+            out["previous_nudge"] = prev
+        return 200, out
+
+    async def _live_nudge(self, goal: JobPoseGoal, t_recv: float) -> dict | None:
+        """Send the target to the open interactive job (open it first if needed). None = use batch."""
+        target = {"position": list(goal.position), "orientation": goal.orientation.model_dump(mode="json")}
+        self.gen += 1
+        async with self.lock:
+            opened = False
+            try:
+                if self.live is None:
+                    await self._preempt()
+                    st = await self.client.arm(ARM).state()
+                    self.live = await self.client._native.start_interactive_job(ARM, st.revision, NUDGE_SPEED, [])
+                    self.run_id, self.run_kind = self.live.id, "nudge"
+                    opened = True
+                    asyncio.create_task(self._live_idle_watch(self.live))
+                await self.live.update(target)
+            except Exception as e:
+                log.warning("live nudge failed (%s); falling back to a batch job", str(e)[:160])
+                await self._live_close()
+                return None
+            self.live_last = time.time()
+        acc = round(now_ms() - t_recv, 1)
+        self.last_nudge = {"run_id": self.run_id, "t_recv": t_recv, "accepted_ms": acc, "outcome": "live target sent"}
+        return {"ok": True, "run_id": self.run_id, "accepted_ms": acc, "mode": "live", "opened_job": opened}
+
+    async def _live_idle_watch(self, motion):
+        """Finish the live job after LIVE_IDLE_S without nudges so gestures/look get the arm back."""
+        while self.live is motion:
+            await asyncio.sleep(0.5)
+            if self.live is motion and time.time() - self.live_last > LIVE_IDLE_S:
+                async with self.lock:
+                    if self.live is motion:
+                        await self._live_close()
+                        log.info("live drive idle %.0fs: released the arm", LIVE_IDLE_S)
+
+    async def _reachable(self, cands: list) -> list[bool]:
+        """RUA preview (no motion, one round trip): is each (xyz_mm, approach, jaw_yaw_rad) reachable exactly?"""
+        from hebbian_rua import RobotToolCall, RobotTools
+
+        if self.preview_tools is None:
+            self.preview_tools = RobotTools(self.client, ARM)
+        poses = [
+            {"pose": {"position_mm": [round(v, 1) for v in p], "orientation": {"approach": [round(v, 4) for v in ap], "jaw_yaw_degrees": round(math.degrees(yw), 2)}}}
+            for p, ap, yw in cands
+        ]
+        try:
+            r = (await self.preview_tools.execute([RobotToolCall("nudge-preview", "preview_pose", {"poses": poses})]))[0]
+            data = r.data if isinstance(r.data, dict) else json.loads(r.text)
+            return [bool(x.get("answer", {}).get("projection", {}).get("outcome", {}).get("within_tolerance")) for x in data["results"]]
+        except Exception as e:  # preview unavailable: allow only the shortest move rather than guessing
+            log.warning("nudge preview failed: %s", str(e)[:160])
+            return [False] * (len(cands) - 1) + [True]
+
+    async def _nudge_done(self, run_id: str, rec: dict):
+        try:
+            r = await self.client.wait_for_job_run(run_id)
+            phase = r.phase
+            rec["outcome"] = str(getattr(phase, "state", phase))
+            fail = getattr(phase, "failure", None)
+            if fail is not None:
+                rec["outcome"] += f": {str(getattr(fail, 'detail', fail))[:160]}"
+        except Exception as e:
+            rec["outcome"] = f"error {str(e)[:120]}"
+        if self.run_id == run_id:
+            self.run_id, self.run_kind = None, None
+
+    async def teach(self, name: str) -> tuple[int, dict]:
+        """Record the current MEASURED tool pose as a named spot (robot/spots.json)."""
+        import re
+
+        name = name.strip().upper()
+        if not re.fullmatch(r"[A-Z0-9_-]{1,32}", name):
+            return 400, {"ok": False, "error": "name must be 1-32 of A-Z 0-9 _ -"}
+        st = await self.client.arm(ARM).state()
+        tool = st.tool
+        o = tool.orientation
+        spot = {
+            "xyz_mm": [round(v * 1000.0, 1) for v in tool.position],
+            "approach": [round(v, 4) for v in o.approach],
+            "jaw_yaw_radians": round(o.jaw_yaw_radians, 4),
+            "joints_deg": [round(math.degrees(v), 1) for v in st.measured_joints],
+            "target": TARGET,
+            "arm": ARM,
+            "taught_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        save_spot(name, spot)
+        log.info("taught spot %s at %s mm (mode %s)", name, spot["xyz_mm"], st.mode)
+        warn = {} if str(getattr(st.mode, "value", st.mode)) == "holding" else {"warning": f"arm was {st.mode} while teaching"}
+        return 200, {"ok": True, "name": name, **spot, **warn}
+
+    async def home(self) -> tuple[int, dict]:
+        if self.run_kind == "task":
+            return 409, {"ok": False, "error": "a task is running; POST /stop first"}
+        if self.home_cid is None:
+            return 503, {"ok": False, "error": "home pose not compiled"}
+        if (why := self.offline()) is not None:
+            return 503, {"ok": False, "offline": True, "error": why}
+        t = now_ms()
+        self.gen += 1
+        async with self.lock:
+            try:
+                run_id = await self._submit(self.home_cid, "home")
+            except Superseded:
+                return 200, {"ok": True, "superseded": True, "note": "replaced by newer command"}
+            self.run_id, self.run_kind = run_id, "gesture"
+        asyncio.create_task(self._clear_when_done(run_id))
+        self.look_hold_until = 0.0
+        return 200, {"ok": True, "run_id": run_id, "accepted_ms": round(now_ms() - t, 1)}
+
+    async def run_task(self, instruction: str, t0: float | None, item: str | None = None) -> tuple[int, dict]:
         """HELP mode: one RUA agent task at a time; returns when it ends (or /stop cancels it)."""
-        if self.task is not None and not self.task.done():
+        if self.task_starting or (self.task is not None and not self.task.done()):
             return 409, {"ok": False, "error": "a task is already running", "task": self.task_status}
+        if (why := self.offline()) is not None:
+            return 503, {"ok": False, "offline": True, "summary": why, "steps": []}
+        self.task_starting = True  # set before the first await: a second /task can't slip in
+        try:
+            return await self._run_task(instruction, t0, item)
+        finally:
+            self.task_starting = False
+
+    async def _run_task(self, instruction: str, t0: float | None, item: str | None) -> tuple[int, dict]:
         import task_agent  # lazy: gestures never depend on the agent stack
 
         t_recv = now_ms()
         self.gen += 1
-        async with self.lock:  # take the arm from any gesture/look
-            if self.run_id:
-                try:
-                    await self.client.cancel_job_run(self.run_id)
-                except Exception:
-                    pass
+        async with self.lock:  # take the arm from any gesture/look/live drive
+            await self._preempt()
             self.run_id, self.run_kind, self.look_cell = None, "task", None
+            self.nudge_z = self.nudge_target = None
         cameras = [c for c in os.environ.get("TASK_CAMERAS", "").split(",") if c] or (
-            ["host10_arm12_wrist"] if TARGET == "cloud" else ["sim_overview", "sim_wrist"]
+            # host10_arm12_wrist is the OTHER team's arm camera (13:40 finding); ours exposes only `overview`.
+            ["overview"] if TARGET == "cloud" else ["sim_overview", "sim_wrist"]
         )
         self.task_status = {"state": "running", "instruction": instruction, "t_recv": t_recv, "t0": t0}
         self.task = asyncio.create_task(
-            task_agent.run_task(self.client, ARM, cameras, instruction, pan_offset_deg=PAN_OFFSET, allow_enable=(TARGET == "sim"))
+            task_agent.run_task(self.client, ARM, cameras, instruction, pan_offset_deg=PAN_OFFSET, allow_enable=(TARGET == "sim"), item=item)
         )
         try:
             result = await self.task
@@ -368,8 +763,19 @@ class Robot:
         return 200, result
 
     async def stop(self) -> dict:
+        """E-STOP. Brakes FIRST, without the submit lock (a gesture submit can hold it for seconds), then
+        tears down the task/live job, then re-brakes under the lock in case a submit was mid-flight."""
         t = now_ms()
-        self.gen += 1
+        self.gen += 1  # any submit waiting in _submit/_submit_source now aborts (Superseded)
+        self.nudge_z = self.nudge_target = None
+        c = self.client
+        prev = self.run_id
+        cancel = c.cancel_job_run(prev) if prev else asyncio.sleep(0)
+        r, _ = await asyncio.gather(c.arm(ARM).stop(), cancel, return_exceptions=True)
+        t_brake = now_ms() - t
+        m, self.live = self.live, None
+        if m is not None:
+            asyncio.create_task(m.finish())
         if self.task is not None and not self.task.done():
             self.task.cancel()  # agent_task cancels the task's RUA jobs on CancelledError
             try:
@@ -377,20 +783,22 @@ class Robot:
             except BaseException:
                 pass
         async with self.lock:
-            if self.run_id:
-                try:
-                    await self.client.cancel_job_run(self.run_id)
-                except Exception:
-                    pass
-            r = await self.client.arm(ARM).stop()
+            late = self.run_id if self.run_id != prev else None
+            rr, _ = await asyncio.gather(
+                c.arm(ARM).stop(), c.cancel_job_run(late) if late else asyncio.sleep(0), return_exceptions=True
+            )
             self.run_id, self.run_kind, self.look_cell = None, None, None
-        return {"ok": True, "stop_ms": round(now_ms() - t, 2), "result": str(getattr(r, "outcome", ""))[:80]}
+        if isinstance(r, BaseException) and isinstance(rr, BaseException):
+            raise r
+        ok_r = rr if not isinstance(rr, BaseException) else r
+        return {"ok": True, "brake_ms": round(t_brake, 2), "stop_ms": round(now_ms() - t, 2), "result": str(getattr(ok_r, "outcome", ""))[:80]}
 
 
 ROBOT = Robot()
 
 ARMCAM = os.environ.get("ARMCAM", "cloud")  # cloud | sim | off
-CAM_NAMES = {"cloud": "host10_arm12_wrist", "sim": "sim_wrist"}
+# Cloud default is `overview` (table + cup); host10_arm12_wrist belongs to another team's arm.
+CAM_NAMES = {"cloud": os.environ.get("ARMCAM_CAMERA", "overview"), "sim": os.environ.get("ARMCAM_CAMERA", "sim_wrist")}
 CAM_MAX_AGE_S = 5.0
 
 
@@ -505,23 +913,42 @@ async def route(method: str, path: str, body: bytes) -> bytes:
             instruction = str(payload.get("instruction") or "").strip()
             if not instruction:
                 return response(400, {"ok": False, "error": "instruction required"})
-            code, out = await ROBOT.run_task(instruction[:2000], payload.get("t0"))
+            item = payload.get("item")
+            code, out = await ROBOT.run_task(instruction[:2000], payload.get("t0"), str(item)[:40] if item else None)
             return response(code, out)
-        if method == "POST" and path == "/gesture" and ROBOT.run_kind == "task":
+        if method == "POST" and path == "/gesture" and (ROBOT.run_kind == "task" or ROBOT.task_starting):
             return response(409, {"ok": False, "error": "a task is running; POST /stop first"})
         if method == "POST" and path == "/gesture":
             name = payload.get("name")
             if name not in ROBOT.compiled:
                 return response(400, {"ok": False, "error": f"unknown gesture {name!r}", "gestures": list(GESTURES)})
-            return response(200, await ROBOT.gesture(name, payload.get("t0")))
+            out = await ROBOT.gesture(name, payload.get("t0"))
+            return response(503 if out.get("offline") else 200, out)
+        if method == "POST" and path == "/nudge":
+            code, out = await ROBOT.nudge(payload)
+            return response(code, out)
+        if method == "GET" and path == "/nudge":
+            return response(200, ROBOT.last_nudge)
+        if method == "POST" and path == "/teach":
+            code, out = await ROBOT.teach(str(payload.get("name") or ""))
+            return response(code, out)
+        if method == "GET" and path == "/spots":
+            return response(200, {"spots": load_spots(), "target": TARGET})
+        if method == "POST" and path == "/home":
+            code, out = await ROBOT.home()
+            return response(code, out)
         if method == "POST" and path == "/look":
             await ROBOT.look(float(payload.get("x", 0)), float(payload.get("y", 0)))
             return response(200, {"ok": True})
         if method == "POST" and path == "/stop":
             return response(200, await ROBOT.stop())
     except Exception as e:
+        msg = str(e)
+        if any(k in msg.lower() for k in ("busy", "reserved", "409", "conflict")):
+            log.warning("request busy: %s", msg[:160])
+            return response(409, {"ok": False, "error": "arm busy, skip it"})
         log.exception("request failed")
-        return response(500, {"ok": False, "error": str(e)[:300]})
+        return response(500, {"ok": False, "error": msg[:300]})
     return response(404, {"ok": False, "error": "not found"})
 
 

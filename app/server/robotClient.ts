@@ -44,7 +44,12 @@ function request(
           } catch {
             /* non-JSON */
           }
-          if ((res.statusCode || 500) >= 400) reject(new Error(`HTTP ${res.statusCode}`));
+          if ((res.statusCode || 500) >= 400)
+            reject(
+              new Error(
+                `HTTP ${res.statusCode}${typeof parsed.error === 'string' ? `: ${parsed.error.slice(0, 160)}` : ''}`,
+              ),
+            );
           else resolve(parsed);
         });
       },
@@ -65,6 +70,26 @@ export function gesture(name: string, t0 = epoch()): Promise<GestureResult> {
     }),
     (e: Error) => ({ ok: false, ms: epoch() - t0, error: e.message }),
   );
+}
+
+// LIVE DRIVE: one small relative move (user frame: +dx toward the user, +dy user's left, +dz up).
+// Returns at RUA acceptance (~5 ms on the sim), not at motion end. Never throws.
+export interface NudgeArgs {
+  dx_mm: number;
+  dy_mm: number;
+  dz_mm: number;
+  yaw_deg?: number;
+  grip?: 'open' | 'close';
+}
+export function nudge(args: NudgeArgs): Promise<Record<string, unknown>> {
+  return request('POST', '/nudge', args, 2000).catch((e: Error) => ({ ok: false, error: e.message }));
+}
+export function home(): Promise<Record<string, unknown>> {
+  return request('POST', '/home', {}, 2000).catch((e: Error) => ({ ok: false, error: e.message }));
+}
+// Taught spots: record the gripper's current position under a name (PICK, HANDOFF, ...).
+export function teach(name: string): Promise<Record<string, unknown>> {
+  return request('POST', '/teach', { name }, 2000).catch((e: Error) => ({ ok: false, error: e.message }));
 }
 
 // Coalesced face-follow: one request in flight, only the latest target matters.
@@ -134,9 +159,15 @@ export interface TaskResult {
   run_ms?: number;
   steps?: number;
 }
-export function task(instruction: string, t0 = epoch(), timeoutMs = 240000): Promise<TaskResult> {
+export function task(
+  instruction: string,
+  t0 = epoch(),
+  timeoutMs = 240000,
+  item?: string,
+): Promise<TaskResult> {
   return new Promise((resolve, reject) => {
-    const payload = JSON.stringify({ instruction, t0 });
+    // item (e.g. MED_A, snack) lets the robot service route PICK-spot props straight to pick_and_place.
+    const payload = JSON.stringify(item ? { instruction, t0, item } : { instruction, t0 });
     const req = http.request(
       {
         protocol: base.protocol,

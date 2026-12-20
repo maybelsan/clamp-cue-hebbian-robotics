@@ -22,18 +22,36 @@ export const insertableStreams = Boolean(g.MediaStreamTrackProcessor && g.MediaS
 /** Composite layout. gpt-live resizes frames anyway; keep it small and cheap to encode. */
 // YOU (4:3) | SCREEN (16:9, double width so on-screen text stays legible) | CLAMP'S EYE (4:3)
 export const COMPOSITE = { width: 1536, height: 432, fps: 2 } as const;
+type Box = { x: number; y: number; w: number; h: number };
 const CAM = { x: 0, y: 0, w: 384, h: 432 };
 const SCR = { x: 384, y: 0, w: 768, h: 432 };
 const ARM = { x: 1152, y: 0, w: 384, h: 432 };
+// Drive window: CLAMP'S EYE gets 2/3 of the canvas, YOU + SCREEN stack in the left third.
+const D_CAM = { x: 0, y: 0, w: 512, h: 216 };
+const D_SCR = { x: 0, y: 216, w: 512, h: 216 };
+const D_ARM = { x: 512, y: 0, w: 1024, h: 432 };
+// Drive window length after the last arm tool event, fps while open, ease time.
+const DRIVE_MS = 20_000;
+const DRIVE_FPS = 5;
+const EASE_MS = 600;
+const lerpBox = (a: Box, b: Box, t: number): Box => ({
+  x: a.x + (b.x - a.x) * t,
+  y: a.y + (b.y - a.y) * t,
+  w: a.w + (b.w - a.w) * t,
+  h: a.h + (b.h - a.h) * t,
+});
+// Arm-driving tools; a `tool_call_ms:<name>` latency hop reaches the client when one finishes.
+export const isDriveHop = (hop: string) => /^tool_call_ms:(nudge|go_home|robot_task|gesture)$/.test(hop);
 const ARM_URL = '/api/armcam.jpg';
 
 function label(
   ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D,
   text: string,
   box: { x: number; y: number },
+  fillW?: number,
 ) {
   ctx.font = 'bold 20px system-ui, sans-serif';
-  const w = ctx.measureText(text).width + 16;
+  const w = fillW ?? ctx.measureText(text).width + 16;
   ctx.fillStyle = 'rgba(0,0,0,0.75)';
   ctx.fillRect(box.x + 6, box.y + 6, w, 30);
   ctx.fillStyle = '#fff';
@@ -165,6 +183,21 @@ export class Compositor {
   private armLastFetch = 0;
   private armLastOk = 0;
   armOnline = false;
+  // Drive window state.
+  private driveUntil = 0;
+  private drive = 0; // 0 normal .. 1 drive layout (eased)
+  private lastTick = 0;
+  private driveStart = 0;
+  private captureTrack?: MediaStreamTrack & { requestFrame?: () => void };
+
+  // Call when an arm tool (nudge/go_home/robot_task/gesture) fires: opens/extends the drive window.
+  noteDrive(now = performance.now()) {
+    if (now >= this.driveUntil) this.driveStart = now;
+    this.driveUntil = now + DRIVE_MS;
+  }
+  private get fps() {
+    return this.drive > 0 || performance.now() < this.driveUntil ? DRIVE_FPS : COMPOSITE.fps;
+  }
 
   /** ms since the last good arm-cam frame (Infinity if none yet). */
   armAgeMs(now = performance.now()) {
@@ -172,7 +205,7 @@ export class Compositor {
   }
 
   private pollArm(now: number) {
-    if (this.armPending || now - this.armLastFetch < 1000 / COMPOSITE.fps - 4) return;
+    if (this.armPending || now - this.armLastFetch < 1000 / this.fps - 4) return;
     this.armPending = true;
     this.armLastFetch = now;
     void fetch(ARM_URL, { cache: 'no-store', credentials: 'same-origin' })
@@ -185,9 +218,12 @@ export class Compositor {
         this.armLastOk = performance.now();
       })
       .catch(() => {
-        this.arm?.close();
-        this.arm = undefined;
-        this.armOnline = false;
+        // Keep the last bitmap through brief failures (one 503 must not flash "offline").
+        if (this.armAgeMs() > 3000) {
+          this.arm?.close();
+          this.arm = undefined;
+          this.armOnline = false;
+        }
       })
       .finally(() => {
         this.armPending = false;
@@ -213,7 +249,8 @@ export class Compositor {
       this.writer = generator.writable.getWriter();
       this.track = generator;
     } else {
-      this.track = (this.canvas as HTMLCanvasElement).captureStream(COMPOSITE.fps).getVideoTracks()[0];
+      this.track = (this.canvas as HTMLCanvasElement).captureStream(0).getVideoTracks()[0];
+      this.captureTrack = this.track; // frames pushed via requestFrame(); rate set per draw, track never recreated
     }
     this.screenVideo.muted = true;
     this.screenVideo.playsInline = true;
@@ -221,29 +258,46 @@ export class Compositor {
 
   /** Feed every webcam frame; draws + emits at most COMPOSITE.fps. */
   camFrame(src: VideoFrame | HTMLVideoElement, now: number) {
-    if (now - this.lastDraw < 1000 / COMPOSITE.fps - 4) return;
+    if (now - this.lastDraw < 1000 / this.fps - 4) return;
     const { w, h } = sourceSize(src);
     if (!w || !h) return;
+    const dt = this.lastTick ? Math.min(now - this.lastTick, 500) : 0;
+    this.lastTick = now;
     this.lastDraw = now;
+    const driving = now < this.driveUntil;
+    this.drive = Math.max(0, Math.min(1, this.drive + (driving ? dt : -dt) / EASE_MS));
+    const e = this.drive * this.drive * (3 - 2 * this.drive); // smoothstep
+    const camB = lerpBox(CAM, D_CAM, e);
+    const scrB = lerpBox(SCR, D_SCR, e);
+    const armB = lerpBox(ARM, D_ARM, e);
     this.pollArm(now);
     const ctx = this.ctx;
     ctx.fillStyle = '#111';
     ctx.fillRect(0, 0, COMPOSITE.width, COMPOSITE.height);
-    const r = fit(w, h, CAM);
+    const r = fit(w, h, camB);
     ctx.drawImage(src, r.x, r.y, r.w, r.h);
-    if (this.hasScreen) ctx.drawImage(this.screenCanvas, SCR.x, SCR.y);
-    else placeholder(ctx, 'screen not shared', SCR);
+    if (this.hasScreen) {
+      const sr = fit(SCR.w, SCR.h, scrB);
+      ctx.drawImage(this.screenCanvas, sr.x, sr.y, sr.w, sr.h);
+    } else placeholder(ctx, 'screen not shared', scrB);
     if (this.arm) {
-      const a = fit(this.arm.width, this.arm.height, ARM);
+      const a = fit(this.arm.width, this.arm.height, armB);
       ctx.drawImage(this.arm, a.x, a.y, a.w, a.h);
-    } else placeholder(ctx, 'arm cam offline', ARM);
-    // Panel separators + labels so the model knows which view is which.
-    ctx.fillStyle = '#333';
-    ctx.fillRect(SCR.x - 1, 0, 2, COMPOSITE.height);
-    ctx.fillRect(ARM.x - 1, 0, 2, COMPOSITE.height);
-    label(ctx, 'YOU', CAM);
-    label(ctx, 'SCREEN', SCR);
-    label(ctx, "CLAMP'S EYE", ARM);
+    } else placeholder(ctx, 'arm cam offline', armB);
+    // Panel borders + labels so the model knows which view is which.
+    ctx.strokeStyle = '#333';
+    ctx.lineWidth = 2;
+    for (const b of [camB, scrB, armB]) ctx.strokeRect(b.x, b.y, b.w, b.h);
+    label(ctx, 'YOU', camB);
+    label(ctx, 'SCREEN', scrB);
+    label(ctx, "CLAMP'S EYE (desk cam)", armB);
+    if (this.drive > 0.5) {
+      const t = ((now - this.driveStart) / 1000).toFixed(1);
+      const stamp = `LIVE DRIVE +${t}s ${new Date().toLocaleTimeString([], { hour12: false })}`;
+      ctx.font = 'bold 20px system-ui, sans-serif';
+      const sw = ctx.measureText(stamp).width + 16;
+      label(ctx, stamp, { x: armB.x + armB.w - sw - 12, y: armB.y }, sw);
+    }
     // Safety: never let one stuck write() stall the video forever.
     if (this.writing && now - this.writeStarted > 500) this.writing = false;
     if (this.writer && !this.writing && src instanceof VideoFrame) {
@@ -257,10 +311,11 @@ export class Compositor {
           this.writing = false;
         });
     }
+    this.captureTrack?.requestFrame?.();
   }
 
   private screenFrame(src: VideoFrame | HTMLVideoElement, now: number) {
-    if (now - this.lastScreen < 1000 / COMPOSITE.fps - 4) return;
+    if (now - this.lastScreen < 1000 / this.fps - 4) return;
     const { w, h } = sourceSize(src);
     if (!w || !h) return;
     this.lastScreen = now;

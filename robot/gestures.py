@@ -21,13 +21,16 @@ def H(**kw):
 
 
 def step(goal, via=(), speed=FAST, grip=None):
+    # Gestures never move the jaw: it is force-limited (2.4-5.1 s per stroke on the real arm) and every step
+    # carrying gripper_opening waits for it (docs/research/rua-latency-internals.md).
     return {"goal": goal, "via": list(via), "speed": speed, "grip": grip}
 
 
-POINT = [0.0, -45.0, 5.0, 45.0, -92.0]  # raised, gripper aimed forward-ish, tool ~(0.27, 0, 0.26)
+# Keep-out (14:5x): every gesture stays <= 225 mm toward the user at pan offset -48 (USER_SIDE_MAX_MM 230).
+POINT = [0.0, -58.0, 5.0, 45.0, -92.0]  # raised, gripper aimed at the user, tool ~(0.233, 0, 0.334); was 0.27 forward
 TAP_ABOVE = [0.0, -46.0, 42.0, 64.0, -92.0]
 TAP = [0.0, -38.0, 52.0, 58.0, -92.0]  # tool z ~0.033 m, x 0.20 (in front of base)
-UP = [0.0, -40.0, 0.0, 50.0, -92.0]  # tool ~(0.28, 0, 0.28)
+UP = [0.0, -55.0, -5.0, 45.0, -92.0]  # arm up high, tool ~(0.221, 0, 0.361); was (0.28, 0, 0.28)
 DROOP = [0.0, -75.0, 45.0, 70.0, -92.0]  # tool z ~0.14
 LEAN = [0.0, -54.0, 32.0, 72.0, -92.0]
 
@@ -41,8 +44,8 @@ GESTURES = {
         step(HOME, speed=2.0),
     ],
     "point_at_user": [
-        step(POINT, speed=FAST, grip=0.2),
-        step(POINT, via=[[0, -45, 5, 36, -92], [0, -45, 5, 52, -92], [0, -45, 5, 36, -92]], speed=FAST),
+        step(POINT, speed=FAST),
+        step(POINT, via=[[0, -58, 5, 38, -92], [0, -58, 5, 54, -92], [0, -58, 5, 38, -92]], speed=FAST),
         step(HOME, speed=FAST),
     ],
     "menacing_lean": [
@@ -58,13 +61,13 @@ GESTURES = {
         step(HOME, speed=FAST),
     ],
     "celebrate": [
-        step(UP, speed=FAST, grip=0.9),
-        step(UP, via=[[0, -40, 0, 50, -62], [0, -40, 0, 50, -122], [0, -40, 0, 50, -62]], speed=FAST, grip=0.1),
+        step(UP, speed=FAST),
+        step(UP, via=[[0, -55, -5, 45, -62], [0, -55, -5, 45, -122], [0, -55, -5, 45, -62]], speed=FAST),
         step(HOME, speed=FAST),
     ],
     "wave": [
-        step(UP, speed=FAST, grip=0.9),
-        step(UP, via=[[0, -40, 0, 50, -60], [0, -40, 0, 50, -124], [0, -40, 0, 50, -60], [0, -40, 0, 50, -124], [0, -40, 0, 50, -92]], speed=FAST),
+        step(UP, speed=FAST),
+        step(UP, via=[[0, -55, -5, 45, -60], [0, -55, -5, 45, -124], [0, -55, -5, 45, -60], [0, -55, -5, 45, -124], [0, -55, -5, 45, -92]], speed=FAST),
         step(HOME, speed=FAST),
     ],
     "sigh_droop": [
