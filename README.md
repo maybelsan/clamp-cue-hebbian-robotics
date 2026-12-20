@@ -4,7 +4,7 @@
 
 **Meet Clamp, a desk robot that remembers where you left off.** Built for the Hebbian Robotics × OpenAI Physical AI Hackathon in Singapore.
 
-[Open Gatekeep](#open-gatekeep) · [Pitch deck](slides/index.html) · [Run the one-minute demo](integration/README.md) · [Explore the architecture](docs/HOW-IT-WORKS.md) · [Set up the SO-101](robot/README.md)
+[Play Clamp’s 20-second stare-down](https://clamp.johntan.blog/) · [Open Gatekeep](#open-gatekeep) · [Pitch deck](slides/index.html) · [Run the one-minute demo](integration/README.md) · [Explore the architecture](docs/HOW-IT-WORKS.md) · [Set up the SO-101](robot/README.md)
 
 ## “Did I finish that, or did I just pick up the box?”
 
@@ -21,6 +21,8 @@ In Gatekeep’s simulation, **only your confirmation counts**. Ask twice and wat
 | Ask for A again | Cites the earlier confirmation and stops the repeat request. |
 
 The interesting decision is **when to interrupt**. The same distraction can wait while you finish a check, then earn a playful focus cue once you’re done.
+
+The public game uses a virtual arm. The operator console and rehearsal below run locally.
 
 ## Open Gatekeep
 

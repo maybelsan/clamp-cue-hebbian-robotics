@@ -6,6 +6,15 @@ const video = document.querySelector("#frame video");
 const sessionKey = document.querySelector("meta[name=desk-session]").content;
 const clock = (value) =>
   new Date(value).toLocaleTimeString("en-GB", { timeZone: "Asia/Singapore" });
+const decisionLabel = (code) =>
+  ({
+    TRANSFER_RESERVED: "Reserved",
+    SNACK_SEEN: "Label checked",
+    INTERVENE: "Repeat stopped",
+    WRONG: "Mismatch",
+    BLOCK: "Blocked",
+    PENDING: "Pending",
+  })[code] || code.replaceAll("_", " ");
 const headlines = {
   TRANSFER_RESERVED: "Snack transfer",
   SNACK_SEEN: "Snack label verified.",
@@ -165,7 +174,7 @@ function show(s) {
       : top?.reason) ||
     "Show empty box A, then try a distraction before you confirm.";
   el("title").textContent = headlines[verdict] || "Review this check.";
-  el("badge").textContent = verdict === "PENDING" ? "Pending" : verdict;
+  el("badge").textContent = decisionLabel(verdict);
   document.querySelector(".hero").dataset.tone = verdict;
   el("explain").textContent = explanation;
   const letter =
@@ -191,10 +200,12 @@ function show(s) {
       }[e.source] || "Desk";
     let action =
       {
+        stage_snack: "requested tray delivery",
+        scan_snack: "checked snack label",
         phone: "looked down",
         distracted_app: "video or app",
         back_to_work: "back at work",
-      }[e.action] || e.action;
+      }[e.action] || (e.action || "check").replaceAll("_", " ");
     if (e.action === "seen") {
       action = e.item_name === "UNKNOWN" ? "unclear label" : "saw " + e.item_name;
       if (e.location_note) action += " · " + e.location_note.toLowerCase();
@@ -205,7 +216,7 @@ function show(s) {
     li.append(
       node("time", clock(e.created_at)),
       copy,
-      node("span", e.verdict, "tag " + e.verdict),
+      node("span", decisionLabel(e.verdict), "tag " + e.verdict),
     );
     return li;
   });
