@@ -29,7 +29,11 @@ file before starting work, and write here when you finish a step.
 ## Deadline
 
 Submission **17:00 SGT hard stop**: one-liner, LinkedIn + X post, 1-min public YouTube video,
-GitHub link. Finals 18:00 (3 min pitch + 2 min Q&A). Video recording starts by ~15:30.
+GitHub link. Finals 18:00 (3 min pitch + 2 min Q&A).
+
+**Plan (agreed 13:50):** 14:30 hero demo working on the real arm (taught PICK→HANDOFF, voice, roasts) ·
+**15:00 merge** everything into `felix/integration` (main + mabel + desk-buddy; already built at 13:20, will
+re-merge) → submission GitHub link · 15:15 code freeze · 15:30 record 1-min video · 16:30 posts out · 17:00 submit.
 
 ## Board
 
@@ -41,13 +45,19 @@ GitHub link. Finals 18:00 (3 min pitch + 2 min Q&A). Video recording starts by ~
 | Persona prompt + pre-rendered barks (TTS) | felix (agent PERSONA) | felix/desk-buddy | done | contract §3, §4 |
 | Latency research (OpenAI Live, RUA, network) | felix (agent RESEARCH) | — | done | findings → DECISIONS.md |
 | Gesture tuning on the real cloud arm | felix | felix/desk-buddy | done 12:36 (35% speed, pan -48°) | table_slap off; Pi dropouts re-disable arm |
-| HELP mode: voice → RUA agent tasks, Mabel safety gate, reminders | felix (agents ROBOT/DIRECTOR/PERSONA) | felix/desk-buddy | live on real arm 13:00; speeding up | contract §6; pick_and_place skill in progress |
+| HELP mode: voice → RUA agent tasks, Mabel safety gate, reminders | felix (agents) | felix/desk-buddy | live on real arm | contract §6; pick_and_place skill live |
+| Speed: voice→arm 3.9 s → 0.48 s (luna backend, fast path, live drive `nudge`) | felix (agents) | felix/desk-buddy | done 13:36 | `node app/scripts/hops.mjs` |
+| Taught spots PICK/HANDOFF (yellow Post-it zones, no vision) | felix (agent ROBOT) | felix/desk-buddy | in progress | matches the doc's taped-zones idea |
+| Adversarial review of whole stack | felix (workflow) | — | running | ranked do-now list → felix.md |
 | DéjàUndo safety + memory (auditor :8080) | mabel | mabel/med-safety-arm | in progress | Clamp calls /api/simulate for meds |
-| Demo script + 1-min video + posts | unclaimed | | todo | start by 15:30 |
-| Pitch deck / 3-min pitch | unclaimed | | todo | |
+| Demo script + 1-min video + posts | felix drafted, needs owner | | drafts in docs/submission/DRAFTS.md | fill [Team] names/handles; record 15:30 |
+| Pitch deck / 3-min pitch | unclaimed | | outline in DRAFTS.md | |
 
 ## Asks
 
 | From | To | Ask | Status |
 | --- | --- | --- | --- |
-| | | | |
+| felix | mabel | OK to use `felix/integration` as the submission link? Merge at 15:00; tell us if your newest commits (f7233d6, skydive/ref-cache b7ab9a5) must be in | open |
+| felix | mabel | Delete the [Clamp] test row b7cb5fe8 in cloud episodic_memory (our delete got 403) | open |
+| felix | michael | `michael-branch` (RUA skills + OpenAIRobotTools import) — merge at 15:00 too? | open |
+| felix | everyone | Keep hands off the arm during automated moves; who owns the `overview` camera (it moves)? | open |
