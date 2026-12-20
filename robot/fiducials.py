@@ -413,6 +413,43 @@ def corner_spots(spots, target="cloud"):
     return dict(sorted(out.items()))
 
 
+def canon_dict(name):
+    """'apriltag36h11' / 'DICT_4X4_50' / '5x5_100' -> the ARUCO_DICTS spelling (or any cv2.aruco DICT_*)."""
+    n = name.strip().upper().replace("-", "_")
+    n = n[5:] if n.startswith("DICT_") else n
+    if n.startswith("APRILTAG") and not n.startswith("APRILTAG_"):
+        n = "APRILTAG_" + n[8:]
+    for d in ARUCO_DICTS:
+        if d.upper() == n:
+            return d
+    if hasattr(cv2.aruco, "DICT_" + n):
+        return n
+    raise ValueError(f"unknown marker dictionary {name!r}")
+
+
+def parse_prop(tok):
+    """CLI prop token -> spec. 'cup' (default spec) | 'cup=apriltag36h11:3' | 'cup=4x4_50:10/side' | 'cup=:3' (id in
+    any dict) | 'cup=dark/side' (undecodable black square) | 'cup=color:pink'. '/side' = marker on a vertical face."""
+    name, _, rhs = tok.partition("=")
+    d = {"name": name.strip()}
+    if not rhs:
+        return d
+    src, *flags = rhs.split("/")
+    if src.lower() == "dark":
+        d["square"] = "dark"
+    elif src.lower().startswith("color:"):
+        d["color"] = src.split(":", 1)[1]
+    else:
+        dn, _, i = src.rpartition(":")
+        d["aruco"] = int(i)
+        if dn:
+            d["dict"] = canon_dict(dn)
+    for f in flags:
+        if f in ("side", "top"):
+            d["mount"] = f
+    return d
+
+
 def prop_specs(props):
     out = {}
     for p in props or list(DEFAULT_PROPS):
@@ -452,6 +489,7 @@ def locate(jpeg_bytes, spots, props=None, *, mode="auto", corner_color="yellow",
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     cxy = corner_spots(spots, target)
     specs = prop_specs(props)
+    dicts = tuple(dicts) + tuple(sorted({sp["dict"] for sp in specs.values() if sp.get("dict")} - set(dicts)))
     res = {"ok": False, "mode": None, "homography_rms_mm": None, "corners_found": [], "objects": {},
            "warnings": [], "image_wh": [w, h]}
     if len(cxy) < 3:
@@ -705,7 +743,10 @@ def main():
     ap.add_argument("--dicts", default=",".join(ARUCO_DICTS), help="marker dictionaries to try, in order")
     ap.add_argument("--quiet", action="store_true", help="JSON only on stdout, write no debug images (for subprocess use)")
     ap.add_argument("--target", default="cloud", help="spots.json section when --spots is the file")
-    ap.add_argument("--props", default=",".join(DEFAULT_PROPS))
+    ap.add_argument("--props", default=",".join(DEFAULT_PROPS),
+                    help="comma list: name | name=DICT:ID[/side] (e.g. cup=apriltag36h11:3/side) | name=dark/side | name=color:pink")
+    ap.add_argument("--size", action="append", default=[], help="name=mm printed marker side (side mount)")
+    ap.add_argument("--radius", action="append", default=[], help="name=mm cup radius at the marker (side mount)")
     ap.add_argument("--mode", default="auto", choices=["auto", "aruco", "color"])
     ap.add_argument("--corner-color", default="yellow", choices=list(COLORS))
     ap.add_argument("--prop-color", action="append", default=[], help="name=colour, e.g. box_a=pink")
@@ -742,8 +783,15 @@ def main():
     props = []
     colors = dict(s.split("=", 1) for s in a.prop_color)
     heights = {k: float(v) for k, v in (s.split("=", 1) for s in a.height)}
-    for n in [p for p in a.props.split(",") if p]:
-        d = {"name": n}
+    sizes = {k: float(v) for k, v in (s.split("=", 1) for s in a.size)}
+    radii = {k: float(v) for k, v in (s.split("=", 1) for s in a.radius)}
+    for tok in [p for p in a.props.split(",") if p]:
+        d = parse_prop(tok)
+        n = d["name"]
+        if n in sizes:
+            d["size_mm"] = sizes[n]
+        if n in radii:
+            d["radius_mm"] = radii[n]
         if n in colors:
             d["color"] = colors[n]
         if n in heights:

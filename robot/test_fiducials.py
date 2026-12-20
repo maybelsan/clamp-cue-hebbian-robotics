@@ -200,6 +200,21 @@ def test_side(handmade, n=20, max_mm=20.0, mean_mm=5.0):
           f"marker bottom height error mean {np.mean(zerr):.1f} mm")
 
 
+def test_prop_mapping():
+    assert F.parse_prop("cup=apriltag36h11:3") == {"name": "cup", "aruco": 3, "dict": "APRILTAG_36h11"}
+    assert F.parse_prop("cup=DICT_4X4_50:10/side") == {"name": "cup", "aruco": 10, "dict": "4X4_50", "mount": "side"}
+    assert F.parse_prop("x=7x7_50:2")["dict"] == "7X7_50"  # outside the default list: added to detection
+    assert F.parse_prop("cup=dark/side") == {"name": "cup", "square": "dark", "mount": "side"}
+    assert F.parse_prop("cup=:3") == {"name": "cup", "aruco": 3}
+    jpeg, prop, spec, _ = scene_side(0)  # corners AprilTag 36h11, prop = 4x4_50 id 12 on a box side
+    sp = F.parse_prop("crate=4x4_50:12/side")
+    sp.update(size_mm=spec["size_mm"], depth_mm=spec["depth_mm"], height_mm=spec["height_mm"])
+    r = F.locate(jpeg, SPOTS, [sp], target="sim", dicts=("APRILTAG_36h11",))  # 4x4_50 only via the mapping
+    o = r["objects"]["crate"]
+    assert o["source"] == "4X4_50:12" and math.dist(o["xyz_mm"][:2], prop) < 5, o
+    print("prop mapping (name=DICT:ID[/side]): ok")
+
+
 def test_rectify():
     jpeg, _, _ = scene(3, "aruco")
     r = F.locate(jpeg, SPOTS, ["box_a"], debug=True, target="sim")
@@ -222,6 +237,7 @@ def test_corner_spots():
 
 if __name__ == "__main__":
     test_corner_spots()
+    test_prop_mapping()
     test_rectify()
     run("aruco")
     run("color", max_mm=8.0, mean_mm=2.5)  # Post-it centres/edges are softer than ArUco corners: 1-2/25 scenes 5-6 mm
