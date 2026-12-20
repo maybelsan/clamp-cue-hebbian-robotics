@@ -120,10 +120,14 @@ class Robot:
         c = self.client
         await c.connect_to_robot("desk-buddy-robot-service", record=(TARGET == "cloud"))  # RUA Cloud requires recording
         arm = c.arm(ARM)
-        st = await arm.state()
-        if str(st.mode) not in ("holding", "moving", "ArmMode.holding", "ArmMode.moving"):
-            r = await arm.enable()
-            log.info("enable -> completed=%s", getattr(r, "completed", r))
+        try:
+            st = await arm.state()
+            if str(st.mode) not in ("holding", "moving", "ArmMode.holding", "ArmMode.moving"):
+                r = await arm.enable()
+                log.info("enable -> completed=%s", getattr(r, "completed", r))
+        except Exception as e:  # controller offline at boot: start anyway, _arm_watch recovers
+            self.controller_dropped = True
+            log.warning("!!! arm not ready at startup (%s); continuing, arm watch will re-enable when it returns !!!", e)
         t = time.perf_counter()
         for name, steps in GESTURES.items():
             if name in GESTURE_DENY:
