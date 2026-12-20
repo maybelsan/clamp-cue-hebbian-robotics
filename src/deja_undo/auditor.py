@@ -58,6 +58,26 @@ class SafetyAuditor:
                 tokens_saved_by_gate=tokens_saved_by_gate,
             )
 
+        # 1b. Explicit signal gate for FEED_ASSIST (prevents unrequested face approaches).
+        if proposal.action == ActionType.FEED_ASSIST and not proposal.signal_confirmed:
+            override = ProposedAction(
+                action=ActionType.NONE,
+                target_item=proposal.target_item,
+                target_zone=Zone.ACTIVE,
+                vlm_reason=proposal.vlm_reason,
+                roast_line="Waiting for your mouth-open or ready signal before feeding.",
+            )
+            return override, AuditRecord(
+                verdict=AuditVerdict.BLOCK,
+                proposed_action=proposal.action,
+                executed_action=override.action,
+                target_item=proposal.target_item,
+                reason="Blocked FEED_ASSIST: no confirmed user signal.",
+                vlm_reason=proposal.vlm_reason,
+                latency_ms=latency_ms,
+                tokens_saved_by_gate=tokens_saved_by_gate,
+            )
+
         # 2. Deterministic count/limit rules (enforced in GUARDIAN mode).
         if mode == RobotMode.GUARDIAN:
             taken_count = sum(

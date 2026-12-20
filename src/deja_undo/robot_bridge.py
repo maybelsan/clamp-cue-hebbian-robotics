@@ -113,7 +113,10 @@ class RobotBridge:
                 f"Never move toward the user's face and avoid the FORBIDDEN zone."
             )
         if proposal.action == ActionType.FEED_ASSIST:
-            stages = self.feeding.build_plan()
+            stages = self.feeding.build_plan(
+                target_offset_y_mm=proposal.target_offset_y_mm,
+                target_offset_z_mm=proposal.target_offset_z_mm,
+            )
             waypoints = " -> ".join(
                 f"{s.name}(x={s.pose.x_mm:.0f}mm,y={s.pose.y_mm:.0f}mm,z={s.pose.z_mm:.0f}mm,speed<={s.pose.max_joint_speed_deg_s:.0f}deg/s)"
                 for s in stages

@@ -86,6 +86,9 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     action=ActionType(req_action),
                     target_item=item,
                     target_zone=Zone(str(data.get("zone", "ACTIVE")).upper()),
+                    signal_confirmed=bool(data.get("signal_confirmed", False)),
+                    target_offset_y_mm=float(data.get("offset_y_mm", 0.0)),
+                    target_offset_z_mm=float(data.get("offset_z_mm", 0.0)),
                     vlm_reason=f"Simulated request for {item}",
                     roast_line=f"Handling {item}.",
                 )
@@ -93,6 +96,18 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     proposal, state.memory.get_events(), state.memory.get_rules(), mode=state.mode
                 )
                 state.memory.log_audit(record)
+                if (
+                    executed.action == ActionType.FEED_ASSIST
+                    and record.verdict == "ALLOW"
+                ):
+                    state.memory.log_event(
+                        EpisodicEvent(
+                            item_name=item,
+                            action="fed_bite",
+                            location_zone=Zone.ACTIVE,
+                            summary=f"Signal-confirmed feeding assist completed for {item}",
+                        )
+                    )
                 self._send_json(
                     {
                         "verdict": record.verdict.value,

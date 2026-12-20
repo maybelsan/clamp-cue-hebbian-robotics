@@ -228,3 +228,38 @@ def test_feeding_envelope_clamps_unsafe_pose_and_verifies_3_stage_plan() -> None
     assert "PICK_UTENSIL" in prompt
     assert "CONTROLLED_FEED_HOVER" in prompt
     assert "X_max=310mm" in prompt
+
+
+def test_mouth_signal_detector_debounce_and_auditor_signal_gate() -> None:
+    from deja_undo.signal_detector import MouthSignalDetector
+
+    detector = MouthSignalDetector(open_threshold=0.30, hold_seconds=0.6)
+    # Mouth opens briefly (0.2s) -> not confirmed yet (prevents yawn/talking misfires)
+    r1 = detector.evaluate_ratio(face_detected=True, mouth_open_ratio=0.45, now=1.0)
+    r2 = detector.evaluate_ratio(face_detected=True, mouth_open_ratio=0.45, now=1.2)
+    assert r1.signal_confirmed is False
+    assert r2.signal_confirmed is False
+
+    # Held >= 0.6s -> edge-triggered True once
+    r3 = detector.evaluate_ratio(face_detected=True, mouth_open_ratio=0.45, now=1.65)
+    r4 = detector.evaluate_ratio(face_detected=True, mouth_open_ratio=0.45, now=1.80)
+    assert r3.signal_confirmed is True
+    assert r4.signal_confirmed is False  # edge-triggered once per open
+
+    # Auditor blocks FEED_ASSIST without signal_confirmed=True
+    store = MemoryStore(url="", key="")
+    auditor = SafetyAuditor()
+    no_sig = ProposedAction(
+        action=ActionType.FEED_ASSIST, target_item="SOFT_SPOON", signal_confirmed=False
+    )
+    exec_no, rec_no = auditor.evaluate(no_sig, store.get_events(), store.get_rules())
+    assert rec_no.verdict == AuditVerdict.BLOCK
+    assert exec_no.action == ActionType.NONE
+
+    # Auditor allows FEED_ASSIST when signal_confirmed=True
+    with_sig = ProposedAction(
+        action=ActionType.FEED_ASSIST, target_item="SOFT_SPOON", signal_confirmed=True
+    )
+    exec_ok, rec_ok = auditor.evaluate(with_sig, store.get_events(), store.get_rules())
+    assert rec_ok.verdict == AuditVerdict.ALLOW
+    assert exec_ok.action == ActionType.FEED_ASSIST

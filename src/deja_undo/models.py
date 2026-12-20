@@ -56,6 +56,9 @@ class ProposedAction(BaseModel):
     target_item: str
     target_zone: Zone = Zone.ACTIVE
     cover_item: str | None = None
+    signal_confirmed: bool = False
+    target_offset_y_mm: float = 0.0
+    target_offset_z_mm: float = 0.0
     vlm_reason: str = ""
     roast_line: str = ""
 
