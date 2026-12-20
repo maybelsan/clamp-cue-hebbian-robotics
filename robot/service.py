@@ -951,7 +951,7 @@ async def route(method: str, path: str, body: bytes) -> bytes:
     return response(404, {"ok": False, "error": "not found"})
 
 
-async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, token: str):
+async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
     sock = writer.get_extra_info("socket")
     if sock is not None:
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -961,9 +961,9 @@ async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, tok
                 async with asyncio.timeout(10):
                     head = await reader.readuntil(b"\r\n\r\n")
                     method, path, length, close = controller_auth.validate(
-                        head, writer.get_extra_info("sockname")[1], token)
+                        head, writer.get_extra_info("sockname")[1])
                     body = await reader.readexactly(length)
-            except (ValueError, PermissionError, asyncio.LimitOverrunError, TimeoutError):
+            except (ValueError, OSError, asyncio.LimitOverrunError, TimeoutError):
                 writer.write(response(403, {"ok": False, "error": "request denied"}).replace(
                     b"Connection: keep-alive", b"Connection: close"))
                 await writer.drain()
@@ -979,8 +979,8 @@ async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, tok
 
 
 async def main():
-    token = controller_auth.credentials()["robot"]
-    server = await asyncio.start_server(lambda r, w: handle(r, w, token), "127.0.0.1", PORT, limit=16384)
+    controller_auth.credentials()  # Refuse startup if the operator has not provisioned access.
+    server = await asyncio.start_server(handle, "127.0.0.1", PORT, limit=16384)
     log.info("listening on 127.0.0.1:%d target=%s (warming)", PORT, TARGET)
     asyncio.create_task(ARMCAM_LOOP.run())
     await ROBOT.start()

@@ -63,7 +63,7 @@ def local_request(url, method="GET", body=None, timeout=5):
         conn.close()
 
 
-def validate(head, port, token):
+def validate(head, port):
     """Reject ambiguous HTTP framing and all browser-origin requests before body read."""
     lines = head[:-4].decode("ascii").split("\r\n")
     method, path, version = lines[0].split(" ")
@@ -79,7 +79,7 @@ def validate(head, port, token):
     if (fields.get("host") != f"127.0.0.1:{port}" or "origin" in fields or
             any(k.startswith("sec-fetch-") for k in fields)):
         raise PermissionError()
-    if not secrets.compare_digest(fields.get("authorization",""), "Bearer " + token):
+    if not secrets.compare_digest(fields.get("authorization",""), headers()["Authorization"]):
         raise PermissionError()
     length = fields.get("content-length", "0")
     if ("transfer-encoding" in fields or "expect" in fields or "upgrade" in fields

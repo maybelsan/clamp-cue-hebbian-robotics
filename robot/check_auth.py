@@ -34,7 +34,7 @@ async def main():
                 return b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nContent-Type: image/jpeg\r\n\r\nfixture"
             return service.response(200, {"ok": True})
         dispatch.side_effect = stub
-        server = await asyncio.start_server(lambda r,w: service.handle(r,w,token),"127.0.0.1",0)
+        server = await asyncio.start_server(service.handle,"127.0.0.1",0)
         port = server.sockets[0].getsockname()[1]
         panel.ROBOT = f"http://127.0.0.1:{port}"
         os.environ["ROBOT_PORT"] = str(port)
@@ -74,6 +74,18 @@ async def main():
                     assert token.encode() not in r.read()
                     conn.close()
                 assert dispatch.await_count==2
+                conn=http.client.HTTPConnection("127.0.0.1",port,timeout=2)
+                old=auth.headers()
+                conn.request("GET","/health",headers=old)
+                reply=conn.getresponse()
+                assert reply.status==200
+                reply.read()
+                auth.FILE.unlink()  # test fixture only, inside TemporaryDirectory
+                auth.initialize()
+                conn.request("GET","/health",headers=old)
+                assert conn.getresponse().status==403
+                conn.close()
+                assert dispatch.await_count==3
             async with server:
                 try:
                     await asyncio.to_thread(checks)
