@@ -218,9 +218,12 @@ export class Compositor {
         this.armLastOk = performance.now();
       })
       .catch(() => {
-        this.arm?.close();
-        this.arm = undefined;
-        this.armOnline = false;
+        // Keep the last bitmap through brief failures (one 503 must not flash "offline").
+        if (this.armAgeMs() > 3000) {
+          this.arm?.close();
+          this.arm = undefined;
+          this.armOnline = false;
+        }
       })
       .finally(() => {
         this.armPending = false;
@@ -287,7 +290,7 @@ export class Compositor {
     for (const b of [camB, scrB, armB]) ctx.strokeRect(b.x, b.y, b.w, b.h);
     label(ctx, 'YOU', camB);
     label(ctx, 'SCREEN', scrB);
-    label(ctx, "CLAMP'S EYE", armB);
+    label(ctx, "CLAMP'S EYE (desk cam)", armB);
     if (this.drive > 0.5) {
       const t = ((now - this.driveStart) / 1000).toFixed(1);
       const stamp = `LIVE DRIVE +${t}s ${new Date().toLocaleTimeString([], { hour12: false })}`;

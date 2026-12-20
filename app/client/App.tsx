@@ -28,9 +28,9 @@ const phaseLabels: Record<Phase, string> = {
   error: 'Error',
 };
 const VIDEO_NOTE_BOTH =
-  "Video has three labelled panels: YOU (the caller's webcam, left), SCREEN (their screen, middle), CLAMP'S EYE (your own wrist camera, right). Use them to roast what they are doing. Don't announce this.";
+  "Video has three labelled panels: YOU (the caller's webcam, left), SCREEN (their screen, middle), CLAMP'S EYE (desk cam: a handheld overview camera of the desk and arm, right; not the arm's own wrist view). Use them to roast what they are doing. Don't announce this.";
 const VIDEO_NOTE_CAM =
-  "Video has three labelled panels: YOU (the caller's webcam, left), SCREEN (not shared yet, middle), CLAMP'S EYE (your own wrist camera, right). Don't announce this.";
+  "Video has three labelled panels: YOU (the caller's webcam, left), SCREEN (not shared yet, middle), CLAMP'S EYE (desk cam: a handheld overview camera of the desk and arm, right; not the arm's own wrist view). Don't announce this.";
 function clock(seconds: number) {
   return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 }
