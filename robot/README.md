@@ -24,7 +24,12 @@ Gestures: `idle_breathe look_around point_at_user menacing_lean table_slap celeb
 - Every gesture plus a 5x5 `/look` grid is compiled at startup (`compile_job`, 34 artifacts in ~23 ms).
   `POST /gesture` = one `start_compiled_job_execution` round trip, returns at admission.
 - Latest wins: a new gesture cancels the running run, then submits (retries while the arm is still busy).
-- Interactive jobs were not used: they take Cartesian tool poses (IK) only, and the profile limits below still apply.
+- Interactive job tested (`interactive_probe.py`) and rejected: open 53-57 ms, each `update` 18-26 ms
+  (compiled submit is 3-7 ms), same motion ramp (commanded 0.17° at +83 ms, measured >0.5° at ~200-280 ms)
+  because the same jerk/accel ceilings apply. It takes Cartesian targets only (IK); an oriented
+  sideways pose was refused with 409 "Not reachable exactly" (5-DOF arm), and the job dies with the connection.
+- Every 20 s a keepalive call keeps the connection warm, re-joins the session if it ended (RUA ends idle
+  sessions after 30 min) and, on sim only, re-enables a disabled/faulted arm. Evicted artifacts are recompiled on 404.
 - RUA refuses pass-through waypoints that reverse direction, so every shake/nod swing is its own settling step.
 
 ## Measured (sim, 2026-12-20, `robot/bench.py`, `robot/trace_start.py`)
@@ -51,4 +56,4 @@ Raw HTTP clients must send `X-Rua-Client-Version: 0.3.0`.
 ## Files
 
 - `service.py` service · `gestures.py` gesture table · `bench.py` latency bench
-- `trace_start.py` commanded-vs-measured trace for one gesture · `probe.py` move to poses, print tool xyz (sim only)
+- `trace_start.py` commanded-vs-measured trace for one gesture · `interactive_probe.py` interactive-job latency (sim only) · `probe.py` move to poses, print tool xyz (sim only)
