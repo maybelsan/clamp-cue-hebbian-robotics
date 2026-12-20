@@ -87,6 +87,10 @@ export function nudge(args: NudgeArgs): Promise<Record<string, unknown>> {
 export function home(): Promise<Record<string, unknown>> {
   return request('POST', '/home', {}, 2000).catch((e: Error) => ({ ok: false, error: e.message }));
 }
+// Taught spots: record the gripper's current position under a name (PICK, HANDOFF, ...).
+export function teach(name: string): Promise<Record<string, unknown>> {
+  return request('POST', '/teach', { name }, 2000).catch((e: Error) => ({ ok: false, error: e.message }));
+}
 
 // Coalesced face-follow: one request in flight, only the latest target matters.
 let lookInFlight = false;

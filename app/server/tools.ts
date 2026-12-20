@@ -89,6 +89,20 @@ export const toolDefinitions: FunctionTool[] = [
   },
   {
     type: 'function',
+    name: 'teach_spot',
+    strict: true,
+    description:
+      "Remember where the gripper is right now as a named table spot, when the user says e.g. 'teach PICK', 'this is the pick spot' or 'remember this as HANDOFF'. " +
+      'PICK = where the prop sits; HANDOFF = where to hand things to the user. Drive the gripper there with nudge first.',
+    parameters: {
+      type: 'object',
+      properties: { name: { type: 'string', description: 'Spot name in capitals, e.g. PICK or HANDOFF.' } },
+      required: ['name'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
     name: 'go_home',
     strict: true,
     description:
@@ -286,7 +300,16 @@ export async function executeTool(
       (name === 'gesture' && fp.consumeDup('gesture', String(args.name || '')))
     )
       result = { ok: true, already_done: true, note: 'Already moved by fast path; just say a short quip.' };
-    else if (name === 'nudge' || name === 'go_home') {
+    else if (name === 'teach_spot') {
+      const spot = String(args.name || '')
+        .trim()
+        .toUpperCase();
+      const r = await robot.teach(spot);
+      result =
+        r.ok === false
+          ? { ok: false, reason: String(r.error || 'rejected') }
+          : { ok: true, spot, xyz_mm: r.xyz_mm, ...(r.warning ? { warning: r.warning } : {}) };
+    } else if (name === 'nudge' || name === 'go_home') {
       fp.markArm();
       if (director.taskRunning)
         result = { ok: false, reason: 'The arm is busy with a task; say stop first.' };
