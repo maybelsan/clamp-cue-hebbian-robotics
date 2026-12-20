@@ -27,7 +27,9 @@ from hebbian_rua.client.contract.server_api import ArmMode  # noqa: E402
 from hebbian_rua.client.llm.openai import OpenAIRobotTools  # noqa: E402
 
 MODEL = os.environ.get("TASK_MODEL", "gpt-6.1-terra")
-MAX_TURNS = int(os.environ.get("TASK_MAX_TURNS", "12"))
+MAX_TURNS = int(os.environ.get("TASK_MAX_TURNS", "16"))
+# Default deliberation made each turn ~7 s (13:10 run: 85 s of 119 s was model time). Low effort is ~2-3x faster.
+REASONING_EFFORT = os.environ.get("TASK_REASONING_EFFORT", "low")
 SPEED_CAP = float(os.environ.get("TASK_MAX_JOINT_SPEED", "0.8"))  # rad/s, profile max 2.5
 ENV_FILE = os.path.expanduser("~/Projects/hebbian-robotics-v1/app/.env")
 OFFLINE_MODES = {ArmMode.disconnected, ArmMode.reconnected, ArmMode.faulted}
@@ -61,10 +63,13 @@ def safety_prompt(handoff: list[float], pan_offset_deg: float) -> str:
         "You are Clamp, a desk-companion SO-101 arm helping a person at their desk (cups, bottles, boxes, small light items). "
         "The workspace around the arm is CLEAR and a human operator is supervising, so act decisively: do the task, "
         "do not refuse because of uncertainty, and do not ask for permission. "
-        "HOW TO WORK: 1) If you cannot see the object, SEARCH for it: move the wrist camera to look around the table "
-        "(sweep left/right/down in a few quick moves) and observe again, then act. 2) Grasp with the gripper open wide, "
-        "approach from above, close, lift a few cm, move, lower, open, lift away. 3) If a grasp misses, adjust and retry "
-        "once or twice. 4) Use preview_pose only when a pose may be unreachable; otherwise just move. "
+        "SPEED MATTERS: every turn costs seconds, so use as FEW turns as possible. Arm state and camera images are already "
+        "in each observation: do NOT call observe_robot or task_progress. Do NOT call preview_pose unless a previous move "
+        "came back 'limited'. Put MANY steps in ONE run_job (e.g. open gripper, move above the object, descend, close, "
+        "lift, move over the target, descend, open, lift away) instead of one small move per turn. Stay well inside the "
+        "arm's reach (about 0.10-0.25 m from the base, 0.03-0.20 m high) so moves are not limited. "
+        "HOW TO WORK: 1) If you cannot see the object, SEARCH for it with one sweep job (look left, centre, right, down) "
+        "then act. 2) Grasp from above with the gripper open wide. 3) If a grasp misses, adjust once and retry. "
         f"5) To hand something to the person, put it at the HANDOFF spot {handoff} m (base frame, +X forward, +Y left, +Z up; "
         f"the person sits about {pan_offset_deg:.0f} degrees of pan from +X). "
         "ONLY HARD RULE: never aim the gripper at a person's face or body and never push into a person. "
@@ -180,6 +185,7 @@ async def run_task(client, arm: str, cameras: list[str], instruction: str, *, pa
                     previous_response_id=prev_id,
                     store=True,
                     prompt_cache_key=cache_key,
+                    reasoning={"effort": REASONING_EFFORT},
                 )
                 model_ms = round((time.perf_counter() - t) * 1000)
                 if response.status != "completed":
