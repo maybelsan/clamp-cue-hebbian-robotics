@@ -7,6 +7,7 @@ import base64
 import json
 import os
 import time
+from functools import lru_cache
 from pathlib import Path
 import cv2
 from dotenv import load_dotenv
@@ -52,13 +53,21 @@ def resolve_user_food_request(user_request: str) -> str | None:
     return None
 
 
+@lru_cache(maxsize=4)
+def _encode_reference_image(path: Path, _signature: tuple[int, int, int, int, int]) -> str:
+    """Reuse encoded bytes while the file metadata is unchanged."""
+    return base64.b64encode(path.read_bytes()).decode("ascii")
+
+
 def _load_reference_images_b64() -> list[str]:
     """Load local reference photos (closed + open bread boxes) for 1-shot VLM grounding."""
     refs: list[str] = []
     for name in ("bread_boxes_open.jpg", "bread_boxes_closed.jpg"):
         p = ASSETS_DIR / name
         if p.exists():
-            refs.append(base64.b64encode(p.read_bytes()).decode("ascii"))
+            stat = p.stat()
+            signature = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+            refs.append(_encode_reference_image(p, signature))
     return refs
 
 
