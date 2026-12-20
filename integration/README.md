@@ -1,22 +1,22 @@
-# DéjàUndo × Desk Buddy
+# Gatekeep · Desk rehearsal
 
 **Did I finish the check, or did I just pick up the box?** Interrupt a routine with a laptop distraction and restore the desk to the same arrangement. Ask twice. Only the second answer can cite a confirmation.
 
-This is a local rehearsal using empty, fictional props. It cannot tell whether someone took medication, advise on dosing, recognize real products or operate hardware. Use the standalone rehearsal for the shared guardrail demo. The other application's independent actions are outside this guardrail.
+This is a local rehearsal using empty, fictional props. It cannot tell whether someone took medication, advise on dosing, recognize real products or operate hardware. Use [Gatekeep on port 3000](../README.md#open-gatekeep) to switch between **Desk rehearsal** and **Live console**. The direct link below opens just the rehearsal. Its rules cover the simulated round. They cannot stop an independent robot job.
 
 ## Run on one Mac
 
 Use Node 24, uv, Git, PostgreSQL 17 tools on PATH (initdb, pg_ctl and psql), and access to this private repository. The integration has its own Python 3.14 environment. Leave the existing Python 3.12 package, optional Gatekeep process on 8080 and Felix's checkout alone. No .env or service credentials are needed.
 
 ```sh
-# From mabel/med-safety-arm at the repository root
+# From the repository root
 bash integration/voice-model.sh    # optional 32 MB download, verified by SHA-256
 bash integration/run.sh
 ```
 
 Open [the local desk](http://127.0.0.1:8081). Allow about two seconds for a laptop event to register. Use **New round** between takes. This archives the previous rehearsal and resets the four demo rules. Refreshing the page or restarting the server keeps the current round.
 
-First setup may fetch locked packages, [Felix's revision](https://github.com/maybelsan/hebbian-robotics-v1/tree/ab1c196f0f592f7471d9c6a073fedd52edd5e5d3) and the [Hebbian SO-101 model](https://github.com/Hebbian-Robotics/rua/tree/e355e7e63ba29861c4d5cf6b7386dd0fd6083b11/robots/so101). A sibling rua-sim checkout or RUA_CHECKOUT can supply the model. All inputs, processing and results stay local during rehearsal. The optional model is [OpenAI Whisper tiny.en via whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny.en-q5_1.bin). The dashboard uses local English voices only, when available.
+First setup may fetch locked packages, [Felix's revision](https://github.com/maybelsan/hebbian-robotics-v1/tree/ab1c196f0f592f7471d9c6a073fedd52edd5e5d3) and the [Hebbian SO-101 model](https://github.com/Hebbian-Robotics/rua/tree/e355e7e63ba29861c4d5cf6b7386dd0fd6083b11/robots/so101). A sibling rua-sim checkout or RUA_CHECKOUT can supply the model. The standalone rehearsal processes inputs locally. A separate OpenAI conversation uses cloud services. The optional model is [OpenAI Whisper tiny.en via whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny.en-q5_1.bin). The dashboard uses local English voices only, when available.
 
 In a second terminal run `bash integration/check.sh`. This creates a disposable, randomly named database in the private cluster, exercises the HTTP routes and removes only that test database. The speech test uses synthetic macOS audio and skips if the model is absent. No screen, microphone, camera or live robot is needed. Stop the desk with Ctrl-C and then `bash integration/db.sh stop`. Start again with the same run command. Reminders need the server running. An overdue reminder is recorded once after restart. Keep the dashboard open for a visible or spoken alert.
 
@@ -37,7 +37,7 @@ The camera confirms the attached marker, which identifies the container. The sam
 | 0–8 s | Hold up two nearly identical empty boxes with oversized A and B labels. Ask “Did I finish this, or was I interrupted?” | A camera can see a box. It cannot see a completed routine. |
 | 8–18 s | Press **Focus for 25 min**, **Show A**, then **Open a video**. Wait for the automatic return. | The desk withholds the focus cue. On return it asks about the unfinished check. A stays unconfirmed. |
 | 18–28 s | Show B. Then show A again, complete the pretend check and press **Yes, log A**. | B is off plan. The A confirmation creates one timestamp and clears the reminder. |
-| 28–39 s | Put A on the same tape mark. Reload. Dictate “Bring me box A”, review the transcript and send. | The desk cites the original time. It never claims a dose was taken. |
+| 28–39 s | Put A on the same tape mark. Reload. Type or dictate “Bring me box A”, review the transcript and send. | The desk cites the original time. It never claims a dose was taken. |
 | 39–52 s | After at least eight seconds from the last sighting, press **Open a video** again. | Same distraction. With no open check, Desk Buddy can give its playful focus cue. Show the simulated shoulder trace and return home. |
 | 52–60 s | Put the two moments side by side and point to the timeline. | “It remembers when to interrupt me, and when to wait.” Label the simulation. |
 
@@ -74,7 +74,7 @@ The private Unix-socket PostgreSQL cluster uses [the existing Supabase schema](.
 
 The runtime role cannot delete or edit past events or audits. The cluster is private to the local OS account, with local trust authentication and no TCP listener. The local schema uses local roles and is **not a hosted migration**. No hosted Supabase, Realtime publication, RUA Cloud or OpenAI API setup is performed. The integration and earlier Gatekeep page have separate stores.
 
-The only simulated motion is shake_no for a qualified distraction during focus. The local runner builds Felix's job with the Hebbian RUA SDK, validates its typed steps and follows the five joint goals in MuJoCo. It checks joint ranges, contacts and tracking, then verifies the return to the starting pose. The fixed base and adjacent shoulder mounting hulls overlap in the URDF, so only that pair is excluded. This is an arm-only physics simulation with idealized control, fixed gripper and no human or table geometry. Timing is simulation time. No RUA server run, live camera verification or physical safety certification is implied.
+The focus simulation runs shake_no for a qualified distraction during focus. The local runner builds Felix's job with the Hebbian RUA SDK, validates its typed steps and follows the five joint goals in MuJoCo. It checks joint ranges, contacts and tracking, then verifies the return to the starting pose. The fixed base and adjacent shoulder mounting hulls overlap in the URDF, so only that pair is excluded. This is an arm-only physics simulation with idealized control, fixed gripper and no human or table geometry. Timing is simulation time. No RUA server run, live camera verification or physical safety certification is implied.
 
 ### Compatibility with Clamp memory
 

@@ -8,6 +8,7 @@
     "node": ">=24.15.0 <25"
   },
   "scripts": {
+    "desk": "GATEKEEP_DESK=1 ROBOT_URL=http://127.0.0.1:8797 MABEL_URL=http://127.0.0.1:8081 node --use-env-proxy --env-file-if-exists=.env server/index.ts",
     "dev": "node --use-env-proxy --env-file-if-exists=.env server/index.ts",
     "build": "vite build",
     "start": "node --use-env-proxy --env-file-if-exists=.env server/index.ts --production",

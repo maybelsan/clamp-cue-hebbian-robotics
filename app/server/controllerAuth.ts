@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -31,6 +31,8 @@ function credentials() {
   }
 }
 
+export const signDesk = (payload: string) =>
+  createHmac('sha256', credentials().operator).update(payload).digest('hex');
 export const robotHeader = () => 'Bearer ' + credentials().robot;
 export const operatorHeader = () =>
   'Basic ' + Buffer.from('operator:' + credentials().operator).toString('base64');

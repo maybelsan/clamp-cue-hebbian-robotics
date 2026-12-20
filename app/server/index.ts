@@ -18,8 +18,11 @@ robotHeader(); // Check local credentials before signals or camera polling.
 const production = process.argv.includes('--production');
 // Barks pre-render + persona load start now and never block startup.
 loadSiblings();
-const stopSignals = startSignals((signal, receivedAt) => director.onSignal(signal, receivedAt));
-const stopRobotWarmup = startRobotWarmup();
+const deskOnly = process.env.GATEKEEP_DESK === '1';
+const stopSignals = deskOnly
+  ? () => {}
+  : startSignals((signal, receivedAt) => director.onSignal(signal, receivedAt));
+const stopRobotWarmup = deskOnly ? () => {} : startRobotWarmup();
 let serve = (_req: IncomingMessage, res: ServerResponse) => {
   res.writeHead(503);
   res.end('Starting');
@@ -27,7 +30,7 @@ let serve = (_req: IncomingMessage, res: ServerResponse) => {
 const app = createHttpApp(settings, createGateway(settings), (req, res) => {
   res.setHeader(
     'Content-Security-Policy',
-    `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'${production ? '' : " 'unsafe-inline'"}; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws://127.0.0.1:${settings.port}; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+    `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'${production ? '' : " 'unsafe-inline'"}; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws://127.0.0.1:${settings.port}; media-src 'self' blob:; frame-src http://127.0.0.1:8081; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
   );
   serve(req, res);
 });
