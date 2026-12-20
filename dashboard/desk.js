@@ -7,6 +7,8 @@ const sessionKey = document.querySelector("meta[name=desk-session]").content;
 const clock = (value) =>
   new Date(value).toLocaleTimeString("en-GB", { timeZone: "Asia/Singapore" });
 const headlines = {
+  TRANSFER_RESERVED: "Snack transfer",
+  SNACK_SEEN: "Snack label verified.",
   READY: "Did I already do it?",
   MATCH: "A matches the plan.",
   CHECK: "Let’s check first.",
@@ -101,7 +103,7 @@ function controls() {
 function show(s) {
   const latest = s.events[0];
   const changed =
-    lastSeen !== latest?.id || state?.round !== s.round || !online;
+    lastSeen !== latest?.id + String(latest?.outcome?.status) || state?.round !== s.round || !online;
   const first = state?.round !== s.round || !online;
   state = s;
   online = true;
@@ -140,11 +142,15 @@ function show(s) {
     ? `Today · ${count} distracting app signal${count === 1 ? "" : "s"} across rehearsals`
     : "";
   if (!changed) return;
-  lastSeen = latest?.id;
+  lastSeen = latest?.id + String(latest?.outcome?.status);
   const top = s.events.find((e) => e.verdict !== "QUIET");
   const verdict = top?.verdict || "READY";
   const explanation =
-    top?.reason ||
+    (top?.verdict === "TRANSFER_RESERVED" && top.outcome
+      ? top.outcome.arrived && top.outcome.returned_home
+        ? "The box is in the simulated tray. The arm returned home."
+        : "The transfer could not be verified."
+      : top?.reason) ||
     "Show empty box A, then try a distraction before you confirm.";
   el("title").textContent = headlines[verdict] || "Review this check.";
   el("badge").textContent = verdict === "PENDING" ? "Pending" : verdict;
@@ -154,7 +160,12 @@ function show(s) {
     top && ["A", "B", "X"].includes(top.item_name) ? top.item_name : "A";
   el("box").dataset.id = letter;
   el("letter").textContent = letter;
-  if (!first && latest && latest.id === top?.id) speak(explanation);
+  if (!first && latest && latest.id === top?.id) {
+    if (latest.verdict === "TRANSFER_RESERVED") {
+      if (latest.outcome?.arrived && latest.outcome.returned_home) speak("Your snack box is ready in the simulated tray.");
+      else if (latest.outcome) speak("I could not verify the transfer.");
+    } else speak(explanation);
+  }
   el("rules").replaceChildren(...s.rules.map((text) => node("li", text)));
   const rows = s.events.map((e) => {
     const label =
@@ -196,7 +207,17 @@ function show(s) {
           ),
         ]),
   );
-  const motion = s.events.find((e) => e.evidence.simulation);
+  const transfer = s.snack_transfer;
+  const denied = s.events.find((e) => e.action === "stage_snack");
+  const scanned = s.events.find((e) => e.action === "scan_snack");
+  const names = { KAYA_TOAST: "Kaya toast", TUNA_SANDWICH: "Tuna sandwich" };
+  const receipt = transfer?.outcome;
+  el("snackStatus").textContent = transfer
+    ? receipt?.arrived && receipt.returned_home
+      ? names[transfer.item_name] + " box ready in the simulated tray. Arm returned home."
+      : receipt ? "Transfer could not be verified. Inspect the tray before restarting." : "Transfer reserved. Waiting for verification."
+    : (denied && (!scanned || Date.parse(denied.created_at) >= Date.parse(scanned.created_at)) ? denied.reason : "") || (scanned && names[scanned.item_name] ? names[scanned.item_name] + " label verified." : "Awaiting a clear label.");
+  const motion = s.events.find((e) => e.evidence.simulation === "shake_no");
   const result = motion?.outcome;
   el("sim").textContent = !motion
     ? "SO-101 simulator · Waiting for a focus cue"
@@ -270,6 +291,8 @@ async function act(fn) {
   }
 }
 const send = (route, data) => act(() => api(route, data));
+el("snackSample").onclick = () => send("snack-sample", {item: el("snackChoice").value});
+el("snackBring").onclick = () => send("snack", {item: el("snackChoice").value});
 for (const b of document.querySelectorAll("[data-see]"))
   b.onclick = () =>
     send("observe", { item: b.dataset.see, zone: el("zoneChoice").value });
@@ -364,7 +387,7 @@ el("voice").onclick = async () => {
 function closeCamera() {
   stream?.getTracks().forEach((t) => t.stop());
   stream = video.srcObject = null;
-  el("frame").hidden = el("scan").hidden = true;
+  el("frame").hidden = el("scan").hidden = el("scanSnack").hidden = true;
   el("preview").textContent = "Preview camera";
 }
 el("camera").ontoggle = () => {
@@ -379,14 +402,14 @@ el("preview").onclick = async () => {
     video.srcObject = stream;
     await video.play();
     if (!el("camera").open) return closeCamera();
-    el("frame").hidden = el("scan").hidden = false;
+    el("frame").hidden = el("scan").hidden = el("scanSnack").hidden = false;
     el("preview").textContent = "Close camera";
   } catch {
     closeCamera();
     feedback("Camera unavailable. Use Show to simulate a box.", true);
   }
 };
-el("scan").onclick = () =>
+const scan = (route) =>
   act(async () => {
     if (!stream?.active || video.readyState < 2)
       throw Error("Camera unavailable.");
@@ -401,12 +424,14 @@ el("scan").onclick = () =>
     const gray = new Uint8Array(640 * 480);
     for (let i = 0; i < gray.length; i++)
       gray[i] = (raw[i * 4] + 2 * raw[i * 4 + 1] + raw[i * 4 + 2]) / 4;
-    await api("frame", gray, {
+    await api(route, gray, {
       "X-Request": crypto.randomUUID(),
       "X-Round": state.round,
       "X-Captured": String(t),
     });
   });
+el("scan").onclick = () => scan("frame");
+el("scanSnack").onclick = () => scan("snack-frame");
 window.addEventListener("pagehide", () => {
   closeCamera();
   recorder?.stream.getTracks().forEach((track) => track.stop());

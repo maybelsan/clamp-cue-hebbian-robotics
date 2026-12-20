@@ -58,8 +58,11 @@ class SafetyAuditor:
                 tokens_saved_by_gate=tokens_saved_by_gate,
             )
 
-        # 1b. Explicit signal gate for FEED_ASSIST (prevents unrequested face approaches).
-        if proposal.action == ActionType.FEED_ASSIST and not proposal.signal_confirmed:
+        # 1b. Explicit signal gate for FEED_ASSIST / KAYA_DIP_AND_FEED.
+        if (
+            proposal.action in {ActionType.FEED_ASSIST, ActionType.KAYA_DIP_AND_FEED}
+            and not proposal.signal_confirmed
+        ):
             override = ProposedAction(
                 action=ActionType.NONE,
                 target_item=proposal.target_item,
@@ -96,6 +99,7 @@ class SafetyAuditor:
                     ActionType.DELIVER_ITEM,
                     ActionType.HANDOFF_SNACK,
                     ActionType.FEED_ASSIST,
+                    ActionType.KAYA_DIP_AND_FEED,
                     ActionType.UNCOVER_AND_GRAB,
                 }
                 ):

@@ -271,3 +271,26 @@ def test_kaya_toast_and_tuna_sandwich_request_resolution_and_refs() -> None:
     assert resolve_user_food_request("i want kaya toast") == "KAYA_TOAST"
     assert resolve_user_food_request("I want tuna sandwich please") == "TUNA_SANDWICH"
     assert len(_load_reference_images_b64()) == 2
+
+
+def test_kaya_dip_and_feed_5_stage_plan_and_signal_gate() -> None:
+    store = MemoryStore(url="", key="")
+    auditor = SafetyAuditor()
+
+    no_sig = ProposedAction(
+        action=ActionType.KAYA_DIP_AND_FEED, target_item="KAYA_TOAST", signal_confirmed=False
+    )
+    _, rec_block = auditor.evaluate(no_sig, store.get_events(), store.get_rules())
+    assert rec_block.verdict == AuditVerdict.BLOCK
+
+    with_sig = ProposedAction(
+        action=ActionType.KAYA_DIP_AND_FEED, target_item="KAYA_TOAST", signal_confirmed=True
+    )
+    _, rec_ok = auditor.evaluate(with_sig, store.get_events(), store.get_rules())
+    assert rec_ok.verdict == AuditVerdict.ALLOW
+
+    prompt = RobotBridge(dry_run=True).build_rua_prompt(with_sig)
+    assert "HOOK_LID_LIP" in prompt
+    assert "LIFT_AND_FOLD_LID" in prompt
+    assert "DIP_KAYA_SAUCE" in prompt
+    assert "CONTROLLED_FEED_HOVER" in prompt

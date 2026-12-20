@@ -390,6 +390,44 @@ class Contract(unittest.TestCase):
         self.assertIsNone(self.state()["pending"])
         self.assertIsNone(self.state()["logged"])
 
+    def test_snack_identity_and_verified_transfer(self):
+        import snack
+
+        for name, other, phrase in [
+            ("KAYA_TOAST", "TUNA_SANDWICH", "Bring kaya toast to the tray"),
+            ("TUNA_SANDWICH", "KAYA_TOAST", "Bring tuna sandwich to the tray"),
+        ]:
+            self.assertEqual(self.post("snack", item=name)["verdict"], "CHECK")
+            self.post("snack-sample", item=other)
+            self.assertEqual(self.post("snack", item=name)["verdict"], "CHECK")
+            self.post("snack-sample", item=name)
+            frame = bytes([255]) * (640 * 480)
+            headers = {
+                "X-Desk": self.desk.key,
+                "X-Round": self.rid,
+                "X-Request": new_id(),
+                "X-Captured": str(int(time.time() * 1000)),
+            }
+            self.call("snack-frame", frame, headers=headers)
+            self.assertEqual(self.post("snack", item=name)["verdict"], "CHECK")
+            headers.update(
+                {"X-Request": new_id(), "X-Captured": str(int(time.time() * 1000))}
+            )
+            self.call("snack-frame", snack.marker_frame(name), headers=headers)
+            request = new_id()
+            receipt = self.post("intent", text=phrase, request=request)
+            self.assertTrue(receipt["outcome"]["arrived"])
+            self.assertTrue(receipt["outcome"]["returned_home"])
+            self.assertGreater(receipt["outcome"]["travel_mm"], 60)
+            self.assertTrue(
+                self.post("intent", text=phrase, request=request)["replayed"]
+            )
+            self.assertEqual(self.post("snack", item=name)["verdict"], "CHECK")
+            self.assertEqual(len(self.call("outcome")["outcomes"]), 1)
+            self.assertEqual(self.state()["snack_transfer"]["item_name"], name)
+            self.post("round")
+            self.rid = self.state()["round"]
+
     def test_printed_tags(self):
         tags = cv2.imdecode(
             np.frombuffer(sensors.sheet(), np.uint8), cv2.IMREAD_GRAYSCALE

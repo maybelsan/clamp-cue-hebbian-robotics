@@ -176,7 +176,7 @@ a{color:var(--green)}
 <details id="camera"><summary>Scan a printed box label</summary>
 <p class="muted">Use <a href="/tags.png" target="_blank" rel="noopener">labels A, B and X</a> from left to right. Point the camera at one empty box. A single frame is processed on this Mac and discarded.</p>
 <div id="frame" hidden><video muted playsinline></video><div><span>Far</span><span>Active</span><span>Forbidden</span></div></div>
-<div class="row"><button id="preview">Preview camera</button><button id="scan" hidden>Scan once</button><button id="unclear">Simulate hidden box</button></div>
+<div class="row"><button id="preview">Preview camera</button><button id="scan" hidden>Scan once</button><button id="scanSnack" hidden>Scan snack label</button><button id="unclear">Simulate hidden box</button></div>
 </details>
 </section>
 <section class="panel">
@@ -187,6 +187,16 @@ a{color:var(--green)}
 </section>
 </div>
 <div>
+<section class="panel">
+<div class="heading"><h2>Bring my snack to the tray</h2><small>Simulation</small></div>
+<p class="muted">Choose a snack and scan its empty container. The label identifies the box. Only one transfer is allowed per round.</p>
+<div class="row"><select id="snackChoice" aria-label="Snack"><option value="KAYA_TOAST">Kaya toast</option><option value="TUNA_SANDWICH">Tuna sandwich</option></select><button id="snackSample">Scan sample label</button><button class="ask" id="snackBring">Bring to tray</button></div>
+<p id="snackStatus" role="status" class="muted">Awaiting a label.</p>
+<p class="muted"><a href="/snack-labels.png" target="_blank" rel="noopener">Print container labels</a> or use “Scan a printed box label” for a camera frame.</p>
+<details><summary>Reference photos</summary>
+<div class="row"><a href="/snack-closed.jpg" target="_blank" rel="noopener">Closed, labeled boxes</a><a href="/snack-open.jpg" target="_blank" rel="noopener">Open boxes and snacks</a></div>
+</details>
+</section>
 <section class="panel">
 <div class="heading"><h2>Desk Buddy</h2><button class="ask" id="focus">Focus for 25 min</button></div>
 <p id="buddy" class="muted"></p>

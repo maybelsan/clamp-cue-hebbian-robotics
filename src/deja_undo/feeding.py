@@ -91,3 +91,50 @@ class FeedingController:
                 note="Clamped final approach (slow speed, hard X_max standoff)",
             ),
         ]
+
+    def build_kaya_dip_plan(
+        self,
+        *,
+        target_offset_y_mm: float = 0.0,
+        target_offset_z_mm: float = 0.0,
+    ) -> list[FeedingStage]:
+        """5-stage trajectory: open taped box lid -> pick toast -> dip kaya -> safe feed."""
+        dy = min(max(target_offset_y_mm, -25.0), 25.0)
+        dz = min(max(target_offset_z_mm, -25.0), 25.0)
+        return [
+            FeedingStage(
+                name="HOOK_LID_LIP",
+                pose=self.envelope.clamp(
+                    PoseMM(x_mm=195.0, y_mm=-50.0, z_mm=85.0, gripper=0.35, max_joint_speed_deg_s=15.0)
+                ),
+                note="Hook front lid lip gently (box base taped to table)",
+            ),
+            FeedingStage(
+                name="LIFT_AND_FOLD_LID",
+                pose=self.envelope.clamp(
+                    PoseMM(x_mm=130.0, y_mm=-50.0, z_mm=165.0, gripper=1.0, max_joint_speed_deg_s=15.0)
+                ),
+                note="Arc lid backward to open without flipping box",
+            ),
+            FeedingStage(
+                name="PICK_TOAST",
+                pose=self.envelope.clamp(
+                    PoseMM(x_mm=165.0, y_mm=-50.0, z_mm=80.0, gripper=0.25, max_joint_speed_deg_s=18.0)
+                ),
+                note="Pinch kaya toast square gently",
+            ),
+            FeedingStage(
+                name="DIP_KAYA_SAUCE",
+                pose=self.envelope.clamp(
+                    PoseMM(x_mm=165.0, y_mm=20.0, z_mm=75.0, gripper=0.25, max_joint_speed_deg_s=10.0)
+                ),
+                note="Slow vertical dip into uncovered kaya sauce cup",
+            ),
+            FeedingStage(
+                name="CONTROLLED_FEED_HOVER",
+                pose=self.envelope.clamp(
+                    PoseMM(x_mm=290.0, y_mm=dy, z_mm=200.0 + dz, gripper=0.25, max_joint_speed_deg_s=12.0)
+                ),
+                note="Hold dipped toast at safe clamped handoff hover",
+            ),
+        ]

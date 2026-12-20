@@ -11,6 +11,8 @@ from uuid import UUID, uuid4
 
 import memory
 import sensors
+import snack
+import tray
 from arm import SimArm
 from memory import HERE, Conflict, Invalid
 
@@ -69,6 +71,17 @@ def parse(path, data, bridge):
             ),
             None,
         )
+    if path == "/api/snack":
+        fields(data, "item")
+        if data["item"] not in snack.NAMES:
+            raise Invalid("Choose kaya toast or tuna sandwich.")
+        return "user", {"kind": "stage_snack", "item": data["item"]}, None
+    if path == "/api/snack-sample":
+        fields(data, "item")
+        if data["item"] not in snack.NAMES:
+            raise Invalid("Choose a labeled sample.")
+        item = snack.identify(snack.marker_frame(data["item"]))
+        return "rehearsal", {"kind": "scan_snack", "item": item}, None
     if path == "/api/round":
         fields(data)
         return "user", dict(kind="new"), None
@@ -154,7 +167,11 @@ class Desk(ThreadingHTTPServer):
                 self.signal(memory.snapshot()["round"])
             if result.get("gesture"):
                 try:
-                    evidence = self.arm.run(result["gesture"])
+                    evidence = (
+                        tray.transfer()
+                        if result["gesture"] == "stage_snack"
+                        else self.arm.run(result["gesture"])
+                    )
                 except Exception:
                     evidence = {"status": "FAILED", "returned_home": False}
                 memory.outcome(result, evidence)
@@ -238,6 +255,18 @@ class Handler(BaseHTTPRequestHandler):
             )
         if self.path == "/tags.png":
             return self.send(200, sensors.sheet(), "image/png")
+        if self.path == "/snack-labels.png":
+            return self.send(200, snack.labels(), "image/png")
+        assets = {
+            "/snack-open.jpg": "bread_boxes_open.jpg",
+            "/snack-closed.jpg": "bread_boxes_closed.jpg",
+        }
+        if self.path in assets:
+            return self.send(
+                200,
+                (HERE.parent / "assets" / assets[self.path]).read_bytes(),
+                "image/jpeg",
+            )
         self.auth()
         if self.path == "/api/state":
             state = memory.snapshot()
@@ -271,7 +300,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise PermissionError()
         else:
             self.auth()
-        binary = self.path in ("/api/frame", "/api/voice")
+        binary = self.path in ("/api/frame", "/api/voice", "/api/snack-frame")
         mime = "application/octet-stream" if binary else "application/json"
         size = int(self.headers.get("Content-Length", "0"))
         if self.headers.get_content_type() != mime or not 1 <= size <= (
@@ -283,12 +312,14 @@ class Handler(BaseHTTPRequestHandler):
             raise Invalid("Incomplete data.")
         if self.path == "/api/voice":
             return self.send(200, {"text": sensors.transcribe(raw)})
-        if self.path == "/api/frame":
+        if self.path in ("/api/frame", "/api/snack-frame"):
             rid = uid(self.headers.get("X-Round"))
             request = UUID(uid(self.headers.get("X-Request")))
             cmd = (
                 "camera",
-                sensors.observe(raw),
+                {"kind": "scan_snack", "item": snack.identify(raw)}
+                if self.path == "/api/snack-frame"
+                else sensors.observe(raw),
                 int(self.headers.get("X-Captured", "0")),
             )
         else:

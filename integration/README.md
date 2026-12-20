@@ -20,6 +20,16 @@ First setup may fetch locked packages, [Felix's revision](https://github.com/may
 
 In a second terminal run `bash integration/check.sh`. This creates a disposable, randomly named database in the private cluster, exercises the HTTP routes and removes only that test database. The speech test uses synthetic macOS audio and skips if the model is absent. No screen, microphone, camera or live robot is needed. Stop the desk with Ctrl-C and then `bash integration/db.sh stop`. Start again with the same run command. Reminders need the server running. An overdue reminder is recorded once after restart. Keep the dashboard open for a visible or spoken alert.
 
+## Bring my snack to the tray
+
+Start a fresh round, choose **Kaya toast** or **Tuna sandwich**, and press **Scan sample label**, then **Bring to tray**. Or type or dictate “Bring kaya toast to the tray” after scanning. The two reference photos are available in the panel. They illustrate the labels on closed boxes and the different appearance of the snacks when open.
+
+For a local camera check, print **Print container labels**, attach the correct marker to the empty container, and show exactly one marker centered in the preview. Press **Scan snack label**. The same detector reads the sample and camera inputs. An unreadable, misplaced or mismatched marker leaves the box in place. Request the transfer within 30 seconds of a matching scan.
+
+The simulator stages a 30 g empty box through a fixed guided lane. It checks finger contact, the final box position and stability, and return to home. Only a verified outcome shows the ready message. Enable **Voice on** for the spoken result if a local English voice is installed. After a transfer reservation, start a new round to try another.
+
+The camera confirms the attached marker, which identifies the container. The sample scan uses a generated marker image. The workflow does not inspect ingredients or open a lid. The real arm, camera-to-arm calibration and tray occupancy detection are outside this simulation.
+
 ## One-minute take
 
 | Time | Operator | What the audience learns |

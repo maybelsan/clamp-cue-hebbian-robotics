@@ -125,6 +125,19 @@ class RobotBridge:
                 f"Execute 3-stage clamped feeding assist for '{proposal.target_item}': {waypoints}. "
                 f"Pause at SAFE_STAGING, verify alignment, and never exceed X_max=310mm."
             )
+        if proposal.action == ActionType.KAYA_DIP_AND_FEED:
+            stages = self.feeding.build_kaya_dip_plan(
+                target_offset_y_mm=proposal.target_offset_y_mm,
+                target_offset_z_mm=proposal.target_offset_z_mm,
+            )
+            waypoints = " -> ".join(
+                f"{s.name}(x={s.pose.x_mm:.0f}mm,y={s.pose.y_mm:.0f}mm,z={s.pose.z_mm:.0f}mm,speed<={s.pose.max_joint_speed_deg_s:.0f}deg/s)"
+                for s in stages
+            )
+            return (
+                f"Execute 5-stage box-open + kaya-dip + feed for '{proposal.target_item}': {waypoints}. "
+                f"Keep box base stable, dip slowly into open kaya cup, and never exceed X_max=310mm."
+            )
         if proposal.action == ActionType.UNCOVER_AND_GRAB:
             cover = proposal.cover_item or "cloth"
             return (

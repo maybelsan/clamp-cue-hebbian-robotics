@@ -59,6 +59,12 @@ def text_intent(text):
     if not isinstance(text, str) or len(text) > 100:
         raise Invalid("Use a short command.")
     s = " ".join(text.lower().strip(" .!?,").split())
+    snacks = {"kaya toast": "KAYA_TOAST", "tuna sandwich": "TUNA_SANDWICH"}
+    if s == "bring my snack to the tray":
+        raise Invalid("Which snack? Choose kaya toast or tuna sandwich.")
+    for name, item in snacks.items():
+        if s in (f"bring {name} to the tray", f"bring my {name} to the tray"):
+            return {"kind": "stage_snack", "item": item}
     match = re.fullmatch(
         r"(?:bring me|ask for|check|show me) (?:box |prop )?([abx])", s
     )
@@ -148,7 +154,15 @@ def snapshot():
                     and created_at >= (date_trunc('day', now() at time zone 'Asia/Singapore')
                                       at time zone 'Asia/Singapore')
                   group by action""").fetchall()
+        snack_transfer = c.execute(
+            """select e.item_name, o.evidence as outcome from audit_logs d
+               join episodic_memory e on e.id=d.event_id
+               left join audit_logs o on o.event_id=e.id and o.phase='outcome'
+               where d.desk_round=%s and d.verdict='TRANSFER_RESERVED' limit 1""",
+            (row["id"],),
+        ).fetchone()
         return dict(
+            snack_transfer=snack_transfer,
             clamp_today={e["action"]: e["total"] for e in today},
             round=str(row["id"]),
             started=row["started_at"],
@@ -195,6 +209,49 @@ def decide(c, row, rules, logged, command, event, now):
         c.execute("update desk_rounds set ended_at=%s where id=%s", (now, rid))
         active(c)
         return "READY", "New rehearsal. The previous round is archived.", None
+    if kind == "scan_snack":
+        return (
+            ("SNACK_SEEN", "Container label verified in the staging slot.", None)
+            if item != "UNKNOWN"
+            else (
+                "CHECK",
+                "No single snack label verified. Leave the container in place.",
+                None,
+            )
+        )
+    if kind == "stage_snack":
+        if pending:
+            return "CHECK", "Finish or dismiss the box check first.", None
+        reserved = c.execute(
+            """select 1 from audit_logs where desk_round=%s and verdict='TRANSFER_RESERVED' limit 1""",
+            (rid,),
+        ).fetchone()
+        if reserved:
+            return (
+                "CHECK",
+                "A transfer was already reserved. Verify the bay and reset the round before another.",
+                None,
+            )
+        latest = c.execute(
+            """select item_name,created_at from episodic_memory
+               where desk_round=%s and action='scan_snack' order by created_at desc limit 1""",
+            (rid,),
+        ).fetchone()
+        if (
+            not latest
+            or latest["item_name"] != item
+            or now - latest["created_at"] > timedelta(seconds=30)
+        ):
+            return (
+                "CHECK",
+                "Scan the requested container in the staging slot first.",
+                None,
+            )
+        return (
+            "TRANSFER_RESERVED",
+            "Container matched. Checking simulated transfer.",
+            "stage_snack",
+        )
     if kind == "focus":
         duration = command["minutes"]
         end = now + timedelta(minutes=duration) if duration else None
