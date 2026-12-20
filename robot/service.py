@@ -58,7 +58,9 @@ SPEED_SCALE = float(os.environ.get("GESTURE_SPEED_SCALE", "1"))  # e.g. 0.35 for
 AUTO_REENABLE = TARGET == "cloud" and os.environ.get("RUA_CLOUD_AUTO_REENABLE") == "yes"
 # LIVE DRIVE (/nudge): small relative Cartesian moves driven by the live voice model.
 NUDGE_MAX_MM = 50.0  # per call, per axis
-NUDGE_R_MM = (100.0, 290.0)  # radial reach box from the base axis
+NUDGE_R_MM = tuple(float(v) for v in os.environ.get("NUDGE_R_MM", "90,260").split(","))  # radius about the PAN axis
+NUDGE_SETTLE_RAD_S = float(os.environ.get("NUDGE_SETTLE_RAD_S", "0.5"))  # start the next nudge below this joint speed
+NUDGE_SWING_DEG = float(os.environ.get("NUDGE_SWING_DEG", "60"))  # max azimuth away from the user direction (keeps pan within ~±110 deg)
 NUDGE_Z_MM = (15.0, 260.0)
 NUDGE_SPEED = float(os.environ.get("NUDGE_MAX_JOINT_SPEED", "0.8"))  # rad/s
 NUDGE_FRAME = os.environ.get("NUDGE_FRAME", "user")  # "user" (default) or "base"
@@ -173,6 +175,8 @@ class Robot:
         self.live = None  # native interactive job while live-driving
         self.live_last = 0.0  # time.time() of the last live update
         self.nudge_target: tuple[float, list[float], list[float], float] | None = None  # (t, xyz_mm, approach, yaw)
+        self.nudge_z: tuple[float, float] | None = None  # (t, last commanded height mm)
+        self.preview_tools = None
 
     async def start(self):
         if TARGET == "cloud":
@@ -315,6 +319,7 @@ class Robot:
         """Cancel current run (if any) and submit compiled job. Returns run id."""
         c = self.client
         g = self.gen
+        self.nudge_z = self.nudge_target = None  # gestures/home/look move the arm: nudges re-anchor on the measured pose
         await self._preempt()
         deadline = time.perf_counter() + 3.0
         while True:
@@ -447,7 +452,21 @@ class Robot:
         """Like _submit, for a one-off job compiled on submission (nudges)."""
         c = self.client
         g = self.gen
+        preempted = self.run_id is not None
         await self._preempt()
+        if preempted:
+            # A cancelled move reports its outcome while the joints still coast; starting the next move then trips
+            # "Feedback tracking error" (sim: every other nudge at 0.3 s spacing). Wait until it has slowed down.
+            end = time.perf_counter() + 0.4
+            while time.perf_counter() < end:
+                cur = c.change_stamp()
+                vel = (await c.arm(ARM).state()).measured_joint_velocities or []
+                if max((abs(v) for v in vel), default=0.0) < NUDGE_SETTLE_RAD_S:
+                    break
+                try:
+                    await asyncio.wait_for(c.wait_for_change(cur), 0.15)
+                except TimeoutError:
+                    pass
         deadline = time.perf_counter() + 3.0
         while True:
             if g != self.gen:
@@ -494,21 +513,50 @@ class Robot:
         if nt is not None and self.run_kind == "nudge" and time.time() - nt[0] < 3.0:
             # Receding horizon: chain from the last commanded target, not the lagging measured pose.
             p0, ap0, yaw0 = list(nt[1]), list(nt[2]), nt[3]
-        x, y, z = (p0[i] + d[i] for i in range(3))
-        r = math.hypot(x, y) or 1.0
-        rc = min(max(r, NUDGE_R_MM[0]), NUDGE_R_MM[1])
-        x, y = x * rc / r, y * rc / r
-        z = min(max(z, NUDGE_Z_MM[0]), NUDGE_Z_MM[1])
-        clamped = abs(rc - r) > 0.5 or abs(z - (p0[2] + d[2])) > 0.5
+        ax = PAN_AXIS_X_MM  # pan axis sits 38.8 mm in front of the base origin (robot description)
+        az_user = math.radians(-PAN_OFFSET)  # Cartesian azimuth = -(pan joint)
+        swing = math.radians(NUDGE_SWING_DEG)
+        # Height: a move without dz keeps the last COMMANDED height, never a height read back after a limited move
+        # (14:15 real-arm bug: sideways nudges took z 79 -> 260 mm when a limited move left the arm high).
+        za = self.nudge_z
+        z_base = za[1] if (abs(d[2]) < 0.5 and za is not None and time.time() - za[0] < 120) else p0[2]
+        z = min(max(z_base + d[2], NUDGE_Z_MM[0]), NUDGE_Z_MM[1])
+        az0 = math.atan2(p0[1], p0[0] - ax)
+
+        def lateral(scale):
+            x_, y_ = p0[0] + d[0] * scale, p0[1] + d[1] * scale
+            r_, a_ = math.hypot(x_ - ax, y_), math.atan2(y_, x_ - ax)
+            r_ = min(max(r_, NUDGE_R_MM[0]), NUDGE_R_MM[1])
+            da = math.atan2(math.sin(a_ - az_user), math.cos(a_ - az_user))
+            a_ = az_user + max(-swing, min(swing, da))
+            return ax + r_ * math.cos(a_), r_ * math.sin(a_), a_
+
+        x, y, a1 = lateral(1.0)
+        clamped = math.hypot(x - (p0[0] + d[0]), y - (p0[1] + d[1])) > 0.5 or abs(z - (z_base + d[2])) > 0.5
         moving = any(abs(v) > 0.5 for v in d) or abs(dyaw) > 1e-3
         if moving:
             # Keep the tool's orientation relative to the arm: rotate approach + jaw yaw with the pan change.
-            # Pan axis sits 38.8 mm in front of the base origin (sim robot description: shoulder_pan origin).
-            ax = PAN_AXIS_X_MM
-            dth = math.atan2(y, x - ax) - math.atan2(p0[1], p0[0] - ax)
-            ap = ap0
-            ap = [ap[0] * math.cos(dth) - ap[1] * math.sin(dth), ap[0] * math.sin(dth) + ap[1] * math.cos(dth), ap[2]]
-            yaw = yaw0 + dth + dyaw
+            def orient(a_):
+                dth = a_ - az0
+                ap_ = [ap0[0] * math.cos(dth) - ap0[1] * math.sin(dth), ap0[0] * math.sin(dth) + ap0[1] * math.cos(dth), ap0[2]]
+                return ap_, yaw0 + dth + dyaw
+
+            # Only submit a pose RUA can reach EXACTLY (a "limited" pose move runs to whatever the solver found,
+            # which on the real arm was 180 mm higher). Shorten the lateral part instead of changing height.
+            scales = [1.0, 0.75, 0.5, 0.25] + ([0.0] if abs(d[2]) > 0.5 or abs(dyaw) > 1e-3 else [])
+            cands = []
+            for sc in scales:
+                cx, cy, ca = lateral(sc)
+                cap, cyaw = orient(ca)
+                cands.append((sc, cx, cy, cap, cyaw))
+            reach = await self._reachable([((cx, cy, z), cap, cyaw) for _, cx, cy, cap, cyaw in cands])
+            pick = next((c for c, ok in zip(cands, reach) if ok), None)
+            if pick is None:
+                return 200, {"ok": False, "limit": True, "error": "can't reach further that way at this height; try up/down or the other way",
+                             "from_mm": [round(v) for v in p0]}
+            sc, x, y, ap, yaw = pick
+            if sc < 1.0:
+                clamped = True
             goal = JobPoseGoal(
                 position=[x / 1000.0, y / 1000.0, z / 1000.0],
                 orientation=GraspOrientation(approach=ApproachDirection(ap), jaw_yaw_radians=yaw),
@@ -521,6 +569,7 @@ class Robot:
             return 400, {"ok": False, "error": "nothing to do: give dx_mm/dy_mm/dz_mm/yaw_deg or grip"}
         if moving:
             self.nudge_target = (time.time(), [x, y, z], ap, yaw)
+            self.nudge_z = (time.time(), z)
         if NUDGE_MODE == "live" and moving and grip is None:
             out = await self._live_nudge(goal, t_recv)
             if out is not None:
@@ -586,6 +635,24 @@ class Robot:
                     if self.live is motion:
                         await self._live_close()
                         log.info("live drive idle %.0fs: released the arm", LIVE_IDLE_S)
+
+    async def _reachable(self, cands: list) -> list[bool]:
+        """RUA preview (no motion, one round trip): is each (xyz_mm, approach, jaw_yaw_rad) reachable exactly?"""
+        from hebbian_rua import RobotToolCall, RobotTools
+
+        if self.preview_tools is None:
+            self.preview_tools = RobotTools(self.client, ARM)
+        poses = [
+            {"pose": {"position_mm": [round(v, 1) for v in p], "orientation": {"approach": [round(v, 4) for v in ap], "jaw_yaw_degrees": round(math.degrees(yw), 2)}}}
+            for p, ap, yw in cands
+        ]
+        try:
+            r = (await self.preview_tools.execute([RobotToolCall("nudge-preview", "preview_pose", {"poses": poses})]))[0]
+            data = r.data if isinstance(r.data, dict) else json.loads(r.text)
+            return [bool(x.get("answer", {}).get("projection", {}).get("outcome", {}).get("within_tolerance")) for x in data["results"]]
+        except Exception as e:  # preview unavailable: allow only the shortest move rather than guessing
+            log.warning("nudge preview failed: %s", str(e)[:160])
+            return [False] * (len(cands) - 1) + [True]
 
     async def _nudge_done(self, run_id: str, rec: dict):
         try:
@@ -663,6 +730,7 @@ class Robot:
         async with self.lock:  # take the arm from any gesture/look/live drive
             await self._preempt()
             self.run_id, self.run_kind, self.look_cell = None, "task", None
+            self.nudge_z = self.nudge_target = None
         cameras = [c for c in os.environ.get("TASK_CAMERAS", "").split(",") if c] or (
             # host10_arm12_wrist is the OTHER team's arm camera (13:40 finding); ours exposes only `overview`.
             ["overview"] if TARGET == "cloud" else ["sim_overview", "sim_wrist"]
@@ -690,6 +758,7 @@ class Robot:
         tears down the task/live job, then re-brakes under the lock in case a submit was mid-flight."""
         t = now_ms()
         self.gen += 1  # any submit waiting in _submit/_submit_source now aborts (Superseded)
+        self.nudge_z = self.nudge_target = None
         c = self.client
         prev = self.run_id
         cancel = c.cancel_job_run(prev) if prev else asyncio.sleep(0)
