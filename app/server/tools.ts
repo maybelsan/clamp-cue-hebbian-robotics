@@ -4,6 +4,7 @@ import http from 'node:http';
 import type { FunctionTool } from 'openai/resources/responses/responses';
 import { director } from './director.ts';
 import * as robot from './robotClient.ts';
+import * as fp from './fastpath.ts';
 import { logEvent } from './sessionLog.ts';
 
 const MABEL = new URL(process.env.MABEL_URL || 'http://127.0.0.1:8080');
@@ -287,7 +288,14 @@ export async function executeTool(
     else if (name === 'log_taken') result = await logTaken(args);
     else if (name === 'set_reminder') result = setReminder(args);
     else if (name === 'stop_robot') result = await director.stopRobot('tool');
+    else if (
+      (name === 'nudge' && fp.consumeDup('nudge', fp.nudgeSig(args))) ||
+      (name === 'go_home' && fp.consumeDup('go_home', '')) ||
+      (name === 'gesture' && fp.consumeDup('gesture', String(args.name || '')))
+    )
+      result = { ok: true, already_done: true, note: 'Already moved by fast path; just say a short quip.' };
     else if (name === 'nudge' || name === 'go_home') {
+      fp.markArm();
       if (director.taskRunning)
         result = { ok: false, reason: 'The arm is busy with a task; say stop first.' };
       else if (name === 'go_home') result = await robot.home();
@@ -315,6 +323,7 @@ export async function executeTool(
               };
       }
     } else if (name === 'gesture') {
+      fp.markArm();
       const g = String(args.name || '');
       if (!GESTURE_NAMES.includes(g)) result = { ok: false, reason: `Unknown gesture ${g.slice(0, 30)}.` };
       else if (director.taskRunning)

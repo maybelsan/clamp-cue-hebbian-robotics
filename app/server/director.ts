@@ -2,6 +2,7 @@
 // On a transition the hot path fires robot gesture, bark push and Live nudges with no awaits.
 import { randomUUID } from 'node:crypto';
 import { logEvent } from './sessionLog.ts';
+import * as fp from './fastpath.ts';
 import { memoryNote, remember } from './memory.ts';
 import * as robot from './robotClient.ts';
 import type { Signal } from './signals.ts';
@@ -635,6 +636,54 @@ export class Director {
     if (this.live === hook) this.live = undefined;
     this.pendingAcks.clear();
   }
+  // ---- voice fast path (BUDDY_FASTPATH=0 disables): act on partial transcript, before gpt-live delegates
+  private fpText = '';
+  private fpFirst = 0;
+  private fpLast = 0;
+  private fpFired = new Set<string>();
+  private fpLastNudge?: { dx: number; dy: number; dz: number };
+  private fastPath(delta: string) {
+    if (!fp.FASTPATH_ON) return;
+    const now = epoch();
+    if (!this.fpText || now - this.fpLast > 1500) {
+      this.fpText = '';
+      this.fpFirst = now;
+      this.fpFired.clear();
+    }
+    this.fpLast = now;
+    this.fpText += delta;
+    if (this.taskRunning) return;
+    const t = this.fpText.toLowerCase();
+    if (!fp.hasName(t, persona.name) && !fp.recentArm()) return;
+    for (const c of fp.parse(t, this.fpLastNudge)) {
+      if (this.fpFired.has(c.key)) continue;
+      this.fpFired.add(c.key);
+      const fire = epoch();
+      logEvent('hop', { hop: 'user_word>fastpath_fire', ms: Math.round(fire - this.fpFirst), cmd: c.key });
+      let p: Promise<Record<string, unknown> | { acceptedMs?: number; ok: boolean }>;
+      if (c.kind === 'home') {
+        fp.recordFast('go_home', '');
+        p = robot.home();
+      } else if (c.kind === 'gesture') {
+        fp.recordFast('gesture', c.name);
+        p = robot.gesture(c.name, fire);
+      } else {
+        const a = { dx_mm: c.dx, dy_mm: c.dy, dz_mm: c.dz, grip: c.grip };
+        fp.recordFast('nudge', fp.nudgeSig(a));
+        if (c.dx || c.dy || c.dz) this.fpLastNudge = { dx: c.dx, dy: c.dy, dz: c.dz };
+        p = robot.nudge({ dx_mm: c.dx, dy_mm: c.dy, dz_mm: c.dz, ...(c.grip ? { grip: c.grip } : {}) });
+      }
+      void p.then((r) => {
+        const acc = (r as { accepted_ms?: number; acceptedMs?: number }).accepted_ms ?? (r as { acceptedMs?: number }).acceptedMs;
+        logEvent('hop', { hop: 'fastpath_fire>robot_accepted', ms: Math.round(epoch() - fire), accepted_ms: acc, ok: (r as { ok?: boolean }).ok });
+      });
+      try {
+        this.live?.append('session.thinking.append', `FAST PATH already did: ${c.label}. Do not repeat it; just give a short quip.`);
+      } catch {
+        /* session.ts owns failure handling */
+      }
+    }
+  }
   onLiveEvent(value: Record<string, unknown>) {
     const type = value.type;
     if (type === 'session.input_transcript.delta') {
@@ -647,6 +696,7 @@ export class Director {
         /\b(stop|berhenti|freeze|cancel|enough)\b/i.test(value.delta)
       )
         void this.stopRobot('voice_keyword');
+      if (typeof value.delta === 'string') this.fastPath(value.delta);
     } else if (type === 'session.output_audio.delta') {
       if (this.lastUserSpeech !== undefined) {
         const gap = epoch() - this.lastUserSpeech;
@@ -657,6 +707,7 @@ export class Director {
         }
       }
       this.lastAudioAt = epoch();
+      this.fpText = '';
     }
     if (type === 'session.output_audio.delta') {
       if (this.audioSince !== undefined) {
