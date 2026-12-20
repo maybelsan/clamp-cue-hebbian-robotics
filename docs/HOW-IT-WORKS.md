@@ -142,3 +142,45 @@ Operator pause (no roasts/gestures, tasks still OK): `curl -X POST -H 'Origin: h
 
 See also: `docs/RESEARCH.md` (all measured facts), `docs/LATENCY.md` (latency budget + 10× plan),
 `docs/CONTRACT.md` (interfaces), `docs/team/` (coordination).
+
+## Fiducial table plane: VLM says WHAT, classical CV says WHERE (added 14:10, not wired in yet)
+
+`robot/fiducials.py` gives METRIC prop positions in the robot frame from the handheld `overview` camera. It
+re-calibrates on every frame, so a moving camera does not matter (unlike `calibrate_overview.py`).
+
+```mermaid
+flowchart LR
+  F[overview frame] --> D[find C1..C4 fiducials]
+  S[taught spots C1..C4] --> Hm
+  D --> Hm[homography px to table mm + refit on known square size]
+  Hm --> Cam[camera centre from H]
+  F --> P[prop fiducial px]
+  P --> M[map to mm + parallax fix for prop height]
+  Cam --> M
+  M --> O[xyz_mm, z = table + height/2]
+```
+
+- Fiducials, auto-detected: ArUco `DICT_4X4_50` (ids 0-3 = C1-C4, 10 = `box_a`, 11 = `snack`; print with
+  `--make-markers DIR`, A4 at 100 %, 40 mm) or Post-its (corners yellow, prop Post-it pink/blue on the prop's TOP).
+  Avoid orange: the wooden table is HSV hue 18-19.
+- One corner hidden behind a prop is fine: the known marker size still fixes the perspective (3 centres + 12 corners).
+  If the size check fails, `ok` is false instead of a guess.
+- Synthetic test (`robot/test_fiducials.py`, random pinhole poses, props 0-80 mm tall), prop XY error:
+  ArUco mean 0.4 mm / max 1.5 mm; Post-its mean 1.4 / max 5.4; low camera (18-35 degrees) on wood: ArUco mean 1.1 / max 5.2
+  (25/25 located), Post-its mean 2.7 / max 8.5 (18/25 located, 7 refused). Without the height fix the error is 45-130 mm.
+- The prop height matters: a wrong height is a matching XY error in an oblique view, roughly mm for mm.
+
+Setup at the table: put 4 fiducials flat in the camera's view around the pick/handoff area as an IRREGULAR
+quadrilateral (not a rectangle). Then for each one, move the gripper tip over its centre and
+`curl -X POST 127.0.0.1:8799/teach -d '{"name":"C1"}'` (then C2, C3, C4). Check with:
+
+```bash
+W="uv run --no-project --with opencv-contrib-python-headless --with numpy python"
+$W robot/fiducials.py --camera overview --spots http://127.0.0.1:8799/spots --height box_a=50
+# prints JSON; debug.jpg = top-down metric view with a 50 mm grid, annotated.jpg = frame (shows people: trash after)
+$W robot/test_fiducials.py
+```
+
+Use from the robot service: the rua env has no OpenCV, so call it as a subprocess (about 0.1 s warm):
+`... fiducials.py --image - --spots '<spots json>' --quiet --height box_a=50 < frame.jpg` gives one JSON line.
+`rectify(jpeg, H_px_to_mm)` + `rect_px_to_mm(col, row)` give a top-down mm image that a VLM can point in.
