@@ -10,7 +10,7 @@ We built Clamp Cue to help you get those minutes back. Clamp can give you a frie
 
 Built for the Hebbian Robotics × OpenAI Physical AI Hackathon in Singapore.
 
-[Play Clamp’s 20-second stare-down](https://clamp.johntan.blog/) · [Open Clamp Cue](#open-clamp-cue) · [Pitch deck](slides/index.html) · [Download the 60-second simulation](app/public/Clamp-Cue.mp4) · [Rehearsal guide](integration/README.md) · [Explore the architecture](docs/HOW-IT-WORKS.md) · [Set up the SO-101](robot/README.md)
+[Play Clamp’s 20-second stare-down](https://clamp.johntan.blog/) · [Open Clamp Cue](#open-clamp-cue) · [Pitch deck](https://www.canva.com/design/DAHeO_72q48/P5wCqc4eQfJp1K11j4tutg/edit) · [Download the 60-second simulation](app/public/Clamp-Cue.mp4) · [Rehearsal guide](integration/README.md) · [Explore the architecture](docs/HOW-IT-WORKS.md) · [Set up the SO-101](robot/README.md)
 
 ## A workday with Clamp
 
@@ -60,7 +60,7 @@ Open [Clamp Cue](http://127.0.0.1:3000/) in Chrome and sign in as `operator`. Th
 
 In desk mode, Clamp’s medication tools use the same local round as the rehearsal. Show A before confirming. A repeat, a wrong box or a restricted prop gets a reason. No rehearsal result authorizes movement. Voice reminders and live focus cues remain separate from the rehearsal timeline.
 
-For the slides, open `slides/index.html` locally and use the arrow keys. The interactive examples illustrate expected decisions.
+The **Pitch deck** link opens the team’s Canva presentation. For an offline backup, open `slides/index.html` locally and use the arrow keys.
 
 ## Try the simulation
 
