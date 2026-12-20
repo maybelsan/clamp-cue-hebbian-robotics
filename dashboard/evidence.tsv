@@ -1,0 +1,24 @@
+check	verdict	evidence
+Original page	VERIFIED	136145a and local pre-edit page had sample data on read failure. No simulate controls.
+Baseline	VERIFIED	uv run --no-sync pytest -v -s -p no:cacheprovider • 7/7 including HTTP
+Guardian HTTP	VERIFIED	Local fresh process • A ALLOW → taken logged → A INTERVENE • B ALLOW • X BLOCK • forbidden B BLOCK
+Tutor rule parity	NOT VERIFIED	Local API after mode change allowed A repeat and X. Forbidden B still BLOCK. Antigravity must fix the auditor before any live use.
+Mode E2E	VERIFIED	Browser Guardian → Tutor, controls disabled → Guardian, controls restored
+Repeat after reload	VERIFIED	2026-12-20 SGT • MED_A ALLOW 11:13:47 • logged 11:13:48 • reload • B, X and zone controls • A INTERVENE 11:19:00 • HTTP delta 312.594 s
+Negative controls	VERIFIED	Browser X BLOCK, B forbidden BLOCK, typed log A rejected, Bring me B allowed. No console errors during connected sequence.
+Voice audio	NOT VERIFIED	Typed path tested. No microphone recording or speech playback test.
+Hardware and model	NOT VERIFIED	Simulation API only. No live OpenAI call, RUA job or motion attempted.
+Server timeout	VERIFIED	Paused only the local simulation for 22 s. All mode and prop controls disabled. Same seven events and original INTERVENE after recovery. Zero browser console errors or warnings.
+Cloud schema	VERIFIED	2026-12-20 • public.episodic_memory, public.safety_rules, public.audit_logs • RLS on • anon and authenticated denied direct CRUD • service_role synthetic insert and readback passed in all three, rolled back with no matching rows remaining.
+Realtime	INCONCLUSIVE	Publication membership off for these tables. The console polls /api/state. No subscription tested.
+Runtime database	NOT VERIFIED	No server credential in the rehearsal. Page reload was tested. Process restart persistence is unproven.
+RUA inventory	NOT VERIFIED	Authenticated project showed one arm offline and zero cameras connected during the check. Do not use the sample robot ID without checking the assigned controller.
+Branch test	VERIFIED	env -u SUPABASE_URL -u SUPABASE_KEY uv run --frozen pytest -v • 7 passed
+Shared desk, local only	VERIFIED	2026-12-20 SGT · 14/14 integration tests, 8/8 original pytest tests at bb0b2ec. Ten paired prop trials. Temporary private PostgreSQL, existing three Supabase definitions plus local round scoping. Zero hosted writes.
+Desk Buddy adapter	VERIFIED	Unmodified f552bd8 Director with offline action sink, synthetic app and posture signals. Section 2 WebSocket tested with a loopback fixture. Duplicate and opening snapshots ignored. No remote application or live laptop monitoring tested.
+Memory after restart	VERIFIED	One confirmation across four concurrent submissions and a server restart after 52 more requests. A separate process and database restart retained the browser confirmation at 12:07:10.848557 SGT. Stale or mismatched checks rejected. A missing rule or unavailable store prevents action.
+Browser interruption	VERIFIED	12:06:53 focus gesture, 12:06:57 A pending, 12:06:59 quiet, 12:07:03 pending reminder, 12:07:10 A confirmed, reload, B wrong, X blocked, 12:07:12 repeat A cites original timestamp. No browser warnings or errors during sequence.
+Sensors, synthetic only	VERIFIED	Generated OpenCV marker frames for blank, one and multiple labels across all zones. Synthetic macOS speech through local Whisper, transcript reviewed before decision. No live camera or microphone trial.
+RUA job simulation	VERIFIED	SDK 0.3.0 typed job in MuJoCo, pan goals 14 -14 12 -10 0 degrees, measured peak 14.08 degrees, returned home in 4.684 simulated seconds. Base/shoulder mounting pair excluded. No hardware or RUA server execution.
+Clamp memory compatibility	VERIFIED	2026-12-20 12:16 SGT · 15/15 integration tests at Felix ab1c196 plus 9/9 existing tests at Mabel 19f899c. Tagged redacted row stored once. SGT day boundary and archive verified. Hosted credential path disabled.
+Final shared browser rehearsal	VERIFIED	2026-12-20 SGT · Fixed non-table events with no location. After reload the focus event rendered. Reminder scheduled and A pending 12:18:21, video quiet 12:18:24, return prompt 12:18:27, B wrong 12:18:30, A confirmed and reminder cleared 12:18:36. Reload, X blocked and repeated text request intervened. Same video at 12:18:48 produced one simulated shake and returned home. Recall cited 12:18:36. Two distraction signals, no browser console errors or warnings.

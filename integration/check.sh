@@ -1,0 +1,6 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+unset PGHOST PGHOSTADDR PGDATABASE PGUSER PGPASSWORD PGSERVICE PGOPTIONS PGPORT
+unset RUA_API_TOKEN RUA_ROBOT RUA_LIVE OPENAI_API_KEY SUPABASE_URL SUPABASE_KEY
+exec .venv/bin/python check.py

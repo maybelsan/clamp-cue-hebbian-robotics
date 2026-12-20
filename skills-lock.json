@@ -1,0 +1,26 @@
+{
+  "skills": {
+    "rua-cli": {
+      "commit": "23c71da5e946dfe5b6e7db82c2907993cdd2837d",
+      "computedHash": "630d697ba8f94c5210fee255df24f44cc7019c99772bb3cebecd46a6826f33cf",
+      "skillPath": ".agents/skills/rua-cli/SKILL.md",
+      "source": "Hebbian-Robotics/rua",
+      "sourceType": "github"
+    },
+    "rua-sdk": {
+      "commit": "23c71da5e946dfe5b6e7db82c2907993cdd2837d",
+      "computedHash": "0c1f899e513779641b6887aaa4a7ead576cf5dc9a2c80b5bb371ed67eadd12db",
+      "skillPath": ".agents/skills/rua-sdk/SKILL.md",
+      "source": "Hebbian-Robotics/rua",
+      "sourceType": "github"
+    },
+    "rua-setup": {
+      "commit": "23c71da5e946dfe5b6e7db82c2907993cdd2837d",
+      "computedHash": "9d94c57e05bc809465612c08729fd084835156861c4034c0d411295cf20874e5",
+      "skillPath": ".agents/skills/rua-setup/SKILL.md",
+      "source": "Hebbian-Robotics/rua",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

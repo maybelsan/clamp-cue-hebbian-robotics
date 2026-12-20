@@ -1,0 +1,19 @@
+[project]
+name = "dejaundo-desk"
+version = "0.1.0"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "psycopg[binary]>=3.2,<4",
+    "hebbian-rua==0.3.0",
+    "mujoco>=3.3,<4",
+    "numpy>=2",
+    "opencv-python-headless>=4.10",
+    "pywhispercpp>=1.5.1",
+]
+[tool.uv]
+package = false
+
+[dependency-groups]
+dev = [
+    "websockets>=15,<18",
+]

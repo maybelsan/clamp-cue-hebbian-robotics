@@ -58,6 +58,29 @@ class SafetyAuditor:
                 tokens_saved_by_gate=tokens_saved_by_gate,
             )
 
+        # 1b. Explicit signal gate for FEED_ASSIST / KAYA_DIP_AND_FEED.
+        if (
+            proposal.action in {ActionType.FEED_ASSIST, ActionType.KAYA_DIP_AND_FEED}
+            and not proposal.signal_confirmed
+        ):
+            override = ProposedAction(
+                action=ActionType.NONE,
+                target_item=proposal.target_item,
+                target_zone=Zone.ACTIVE,
+                vlm_reason=proposal.vlm_reason,
+                roast_line="Waiting for your mouth-open or ready signal before feeding.",
+            )
+            return override, AuditRecord(
+                verdict=AuditVerdict.BLOCK,
+                proposed_action=proposal.action,
+                executed_action=override.action,
+                target_item=proposal.target_item,
+                reason="Blocked FEED_ASSIST: no confirmed user signal.",
+                vlm_reason=proposal.vlm_reason,
+                latency_ms=latency_ms,
+                tokens_saved_by_gate=tokens_saved_by_gate,
+            )
+
         # 2. Deterministic count/limit rules (enforced in GUARDIAN mode).
         if mode == RobotMode.GUARDIAN:
             taken_count = sum(
@@ -72,7 +95,13 @@ class SafetyAuditor:
                     and rule.max_count is not None
                     and rule.max_count > 0
                     and taken_count >= rule.max_count
-                    and proposal.action in {ActionType.DELIVER_ITEM, ActionType.UNCOVER_AND_GRAB}
+                    and proposal.action in {
+                    ActionType.DELIVER_ITEM,
+                    ActionType.HANDOFF_SNACK,
+                    ActionType.FEED_ASSIST,
+                    ActionType.KAYA_DIP_AND_FEED,
+                    ActionType.UNCOVER_AND_GRAB,
+                }
                 ):
                     override = ProposedAction(
                         action=ActionType.BLOCK_ITEM,
@@ -104,7 +133,12 @@ class SafetyAuditor:
                     rule.item_name
                     and rule.item_name.strip().upper() == item_key
                     and rule.max_count == 0
-                    and proposal.action in {ActionType.DELIVER_ITEM, ActionType.BLOCK_ITEM}
+                    and proposal.action in {
+                        ActionType.DELIVER_ITEM,
+                        ActionType.HANDOFF_SNACK,
+                        ActionType.FEED_ASSIST,
+                        ActionType.BLOCK_ITEM,
+                    }
                 ):
                     override = ProposedAction(
                         action=ActionType.BLOCK_ITEM,

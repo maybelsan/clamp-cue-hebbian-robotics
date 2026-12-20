@@ -7,6 +7,8 @@ Built for the **Hebbian Robotics × OpenAI Physical AI Hackathon (Singapore)** u
 - **OpenAI** (multimodal reasoning & tool-use)
 - **Supabase** (episodic memory, spatial state & negative-steering rules)
 
+For Desk Buddy, complete [operator sign-in](robot/README.md#operator-sign-in) before starting the controller or console.
+
 ## Quickstart
 
 1. **Install dependencies** (requires Python 3.12+ and [`uv`](https://docs.astral.sh/uv/)):
