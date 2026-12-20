@@ -65,6 +65,37 @@ export const toolDefinitions: FunctionTool[] = [
   },
   {
     type: 'function',
+    name: 'nudge',
+    strict: true,
+    description:
+      "LIVE DRIVE (~0.1 s to start, ~1 s per step). For quick 'move a bit left / up / closer / grab it / let go' commands, " +
+      "call nudge repeatedly in small steps while watching CLAMP'S EYE (the arm camera panel), correcting after each step. " +
+      "Max 50 mm per axis per call. Directions are from the user's point of view: dx_mm + = toward the user, " +
+      "dy_mm + = the user's left, dz_mm + = up. grip: open or close the gripper (none = leave it). " +
+      'Use robot_task only for full multi-step jobs (fetch or move an object end to end).',
+    parameters: {
+      type: 'object',
+      properties: {
+        dx_mm: { type: 'number', description: 'Toward (+) or away from (-) the user, -50..50.' },
+        dy_mm: { type: 'number', description: "To the user's left (+) or right (-), -50..50." },
+        dz_mm: { type: 'number', description: 'Up (+) or down (-), -50..50.' },
+        yaw_deg: { type: 'number', description: 'Twist the gripper, -45..45; 0 for none.' },
+        grip: { type: 'string', enum: ['open', 'close', 'none'] },
+      },
+      required: ['dx_mm', 'dy_mm', 'dz_mm', 'yaw_deg', 'grip'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'go_home',
+    strict: true,
+    description:
+      'Return the arm to its resting pose (looking at the desk). Use after live driving or when asked to go back.',
+    parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
+  },
+  {
+    type: 'function',
     name: 'stop_robot',
     strict: true,
     description:
@@ -256,7 +287,34 @@ export async function executeTool(
     else if (name === 'log_taken') result = await logTaken(args);
     else if (name === 'set_reminder') result = setReminder(args);
     else if (name === 'stop_robot') result = await director.stopRobot('tool');
-    else if (name === 'gesture') {
+    else if (name === 'nudge' || name === 'go_home') {
+      if (director.taskRunning)
+        result = { ok: false, reason: 'The arm is busy with a task; say stop first.' };
+      else if (name === 'go_home') result = await robot.home();
+      else {
+        const n = (k: string) => {
+          const v = Number(args[k]);
+          return Number.isFinite(v) ? Math.max(-50, Math.min(50, v)) : 0;
+        };
+        const grip = args.grip === 'open' || args.grip === 'close' ? args.grip : undefined;
+        const r = await robot.nudge({
+          dx_mm: n('dx_mm'),
+          dy_mm: n('dy_mm'),
+          dz_mm: n('dz_mm'),
+          yaw_deg: Math.max(-45, Math.min(45, Number(args.yaw_deg) || 0)),
+          ...(grip ? { grip } : {}),
+        });
+        result =
+          r.ok === false
+            ? { ok: false, reason: String(r.error || 'rejected') }
+            : {
+                ok: true,
+                target_mm: r.target_mm,
+                clamped: r.clamped,
+                ...(r.previous_nudge ? { previous_nudge: r.previous_nudge } : {}),
+              };
+      }
+    } else if (name === 'gesture') {
       const g = String(args.name || '');
       if (!GESTURE_NAMES.includes(g)) result = { ok: false, reason: `Unknown gesture ${g.slice(0, 30)}.` };
       else if (director.taskRunning)

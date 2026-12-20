@@ -37,12 +37,15 @@ from hebbian_rua.client.contract.server_api import (  # noqa: E402
     Job,
     JobCompiled,
     JobJointsGoal,
+    JobGripper,
     JobMove,
+    JobPoseGoal,
     JobStep,
     JobWaypoint,
 )
+from hebbian_rua.client.contract.server_api import ApproachDirection, GraspOrientation  # noqa: E402
 
-from gestures import GESTURES, look_pose  # noqa: E402
+from gestures import GESTURES, HOME, look_pose  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 log = logging.getLogger("robot")
@@ -53,6 +56,14 @@ SPEED_SCALE = float(os.environ.get("GESTURE_SPEED_SCALE", "1"))  # e.g. 0.35 for
 # Cloud only: re-enable the arm after a controller drop brings it back disabled. Off by default;
 # only honoured together with RUA_CLOUD_MOTION_SUPERVISED=yes (enforced at startup above).
 AUTO_REENABLE = TARGET == "cloud" and os.environ.get("RUA_CLOUD_AUTO_REENABLE") == "yes"
+# LIVE DRIVE (/nudge): small relative Cartesian moves driven by the live voice model.
+NUDGE_MAX_MM = 50.0  # per call, per axis
+NUDGE_R_MM = (100.0, 290.0)  # radial reach box from the base axis
+NUDGE_Z_MM = (15.0, 260.0)
+NUDGE_SPEED = float(os.environ.get("NUDGE_MAX_JOINT_SPEED", "0.8"))  # rad/s
+NUDGE_FRAME = os.environ.get("NUDGE_FRAME", "user")  # "user" (default) or "base"
+PAN_AXIS_X_MM = float(os.environ.get("PAN_AXIS_X_MM", "38.8"))
+NUDGE_LOOK_HOLD_S = 15.0  # face-follow stays off this long after a nudge so it doesn't undo it
 GESTURE_DENY = {g for g in os.environ.get("GESTURE_DENY", "").split(",") if g}  # e.g. table_slap until table height is checked
 
 
@@ -111,6 +122,9 @@ class Robot:
         self.arm_health: dict = {"mode": None, "fault": None, "online": False}
         self.controller_dropped = False
         self.task_status: dict = {"state": "idle"}
+        self.home_cid: str | None = None
+        self.look_hold_until = 0.0
+        self.last_nudge: dict = {}
 
     async def start(self):
         if TARGET == "cloud":
@@ -146,6 +160,11 @@ class Robot:
                 if isinstance(out, JobCompiled):
                     self.look_compiled[(ix, iy)] = out.artifact.compilation_id
                     self.sources[out.artifact.compilation_id] = job
+        job = build_job([{"goal": HOME, "via": [], "speed": 1.0, "grip": None}])
+        out = await c.compile_job(job)
+        if isinstance(out, JobCompiled):
+            self.home_cid = out.artifact.compilation_id
+            self.sources[self.home_cid] = job
         log.info("compiled %d gestures + %d look cells in %.0f ms", len(self.compiled), len(self.look_compiled), (time.perf_counter() - t) * 1000)
         # Warm the submit path (TLS/conn/stream already up): one state read.
         await c.state()
@@ -311,10 +330,10 @@ class Robot:
             cell, self.look_pending = self.look_pending, None
             if cell is None or cell == self.look_cell or cell not in self.look_compiled:
                 continue
-            if self.run_kind in ("gesture", "task"):
-                continue  # ignored while a gesture runs
+            if self.run_kind in ("gesture", "task", "nudge") or time.time() < self.look_hold_until:
+                continue  # ignored while a gesture/task/nudge runs, and shortly after a nudge
             async with self.lock:
-                if self.run_kind in ("gesture", "task"):
+                if self.run_kind in ("gesture", "task", "nudge"):
                     continue
                 try:
                     rid = await self._submit(self.look_compiled[cell], "look")
@@ -330,6 +349,124 @@ class Robot:
         finally:
             if self.run_id == rid:
                 self.run_id, self.run_kind = None, None
+
+    async def _submit_source(self, job: Job, purpose: str) -> str:
+        """Like _submit, for a one-off job compiled on submission (nudges)."""
+        c = self.client
+        if self.run_id is not None:
+            try:
+                await c.cancel_job_run(self.run_id)
+            except Exception:
+                pass
+        deadline = time.perf_counter() + 3.0
+        while True:
+            try:
+                return (await c.start_job_execution(job, purpose=purpose)).id
+            except Exception as e:
+                msg = str(e).lower()
+                if ("busy" in msg or "reserved" in msg or "conflict" in msg or "409" in msg) and time.perf_counter() < deadline:
+                    await asyncio.sleep(0.005)
+                    continue
+                raise
+
+    async def nudge(self, a: dict) -> tuple[int, dict]:
+        """LIVE DRIVE: one small move relative to the current tool pose. Returns at RUA acceptance."""
+        t_recv = now_ms()
+        if self.run_kind == "task":
+            return 409, {"ok": False, "error": "a task is running; POST /stop first"}
+        if not self.arm_health.get("online", True) and self.arm_health.get("mode") is not None:
+            return 503, {"ok": False, "error": f"arm offline ({self.arm_health.get('mode')})"}
+
+        def num(k, lim):
+            v = float(a.get(k) or 0.0)
+            return max(-lim, min(lim, v))
+
+        u = [num("dx_mm", NUDGE_MAX_MM), num("dy_mm", NUDGE_MAX_MM), num("dz_mm", NUDGE_MAX_MM)]
+        if NUDGE_FRAME == "user":
+            # User frame: +dx toward the user, +dy the user's left, +dz up. The arm's "forward" faces the
+            # user after GESTURE_PAN_OFFSET_DEG, and the user's left is the arm's right.
+            fx, fy = u[0], -u[1]
+            a_ = math.radians(PAN_OFFSET)
+            d = [fx * math.cos(a_) - fy * math.sin(a_), fx * math.sin(a_) + fy * math.cos(a_), u[2]]
+        else:  # base frame: +x forward from the base, +y the arm's left
+            d = u
+        dyaw = math.radians(num("yaw_deg", 45.0))
+        grip = {"open": 1.0, "close": 0.0}.get(str(a.get("grip") or "").lower())
+        st = await self.client.arm(ARM).state()
+        tool = st.tool
+        p0 = [v * 1000.0 for v in tool.position]
+        x, y, z = (p0[i] + d[i] for i in range(3))
+        r = math.hypot(x, y) or 1.0
+        rc = min(max(r, NUDGE_R_MM[0]), NUDGE_R_MM[1])
+        x, y = x * rc / r, y * rc / r
+        z = min(max(z, NUDGE_Z_MM[0]), NUDGE_Z_MM[1])
+        clamped = abs(rc - r) > 0.5 or abs(z - (p0[2] + d[2])) > 0.5
+        moving = any(abs(v) > 0.5 for v in d) or abs(dyaw) > 1e-3
+        if moving:
+            # Keep the tool's orientation relative to the arm: rotate approach + jaw yaw with the pan change.
+            # Pan axis sits 38.8 mm in front of the base origin (sim robot description: shoulder_pan origin).
+            ax = PAN_AXIS_X_MM
+            dth = math.atan2(y, x - ax) - math.atan2(p0[1], p0[0] - ax)
+            ap = list(tool.orientation.approach)
+            ap = [ap[0] * math.cos(dth) - ap[1] * math.sin(dth), ap[0] * math.sin(dth) + ap[1] * math.cos(dth), ap[2]]
+            yaw = tool.orientation.jaw_yaw_radians + dth + dyaw
+            goal = JobPoseGoal(
+                position=[x / 1000.0, y / 1000.0, z / 1000.0],
+                orientation=GraspOrientation(approach=ApproachDirection(ap), jaw_yaw_radians=yaw),
+            )
+            action = JobMove(goal=goal, max_joint_speed=NUDGE_SPEED, gripper_opening=grip)
+        elif grip is not None:
+            action = JobGripper(gripper_opening=grip)
+        else:
+            return 400, {"ok": False, "error": "nothing to do: give dx_mm/dy_mm/dz_mm/yaw_deg or grip"}
+        job = Job(steps=[JobStep(arms={ARM: action})])
+        self.gen += 1
+        async with self.lock:
+            run_id = await self._submit_source(job, "nudge")
+            self.run_id, self.run_kind = run_id, "nudge"
+        self.look_hold_until = time.time() + NUDGE_LOOK_HOLD_S
+        prev = self.last_nudge.get("outcome")
+        rec = {"run_id": run_id, "t_recv": t_recv, "accepted_ms": round(now_ms() - t_recv, 1)}
+        self.last_nudge = rec
+        asyncio.create_task(self._nudge_done(run_id, rec))
+        out = {
+            "ok": True,
+            "run_id": run_id,
+            "accepted_ms": rec["accepted_ms"],
+            "from_mm": [round(v) for v in p0],
+            "target_mm": [round(x), round(y), round(z)],
+            "clamped": clamped,
+        }
+        if prev:
+            out["previous_nudge"] = prev
+        return 200, out
+
+    async def _nudge_done(self, run_id: str, rec: dict):
+        try:
+            r = await self.client.wait_for_job_run(run_id)
+            phase = r.phase
+            rec["outcome"] = str(getattr(phase, "state", phase))
+            fail = getattr(phase, "failure", None)
+            if fail is not None:
+                rec["outcome"] += f": {str(getattr(fail, 'detail', fail))[:160]}"
+        except Exception as e:
+            rec["outcome"] = f"error {str(e)[:120]}"
+        if self.run_id == run_id:
+            self.run_id, self.run_kind = None, None
+
+    async def home(self) -> tuple[int, dict]:
+        if self.run_kind == "task":
+            return 409, {"ok": False, "error": "a task is running; POST /stop first"}
+        if self.home_cid is None:
+            return 503, {"ok": False, "error": "home pose not compiled"}
+        t = now_ms()
+        self.gen += 1
+        async with self.lock:
+            run_id = await self._submit(self.home_cid, "home")
+            self.run_id, self.run_kind = run_id, "gesture"
+        asyncio.create_task(self._clear_when_done(run_id))
+        self.look_hold_until = 0.0
+        return 200, {"ok": True, "run_id": run_id, "accepted_ms": round(now_ms() - t, 1)}
 
     async def run_task(self, instruction: str, t0: float | None) -> tuple[int, dict]:
         """HELP mode: one RUA agent task at a time; returns when it ends (or /stop cancels it)."""
@@ -514,6 +651,14 @@ async def route(method: str, path: str, body: bytes) -> bytes:
             if name not in ROBOT.compiled:
                 return response(400, {"ok": False, "error": f"unknown gesture {name!r}", "gestures": list(GESTURES)})
             return response(200, await ROBOT.gesture(name, payload.get("t0")))
+        if method == "POST" and path == "/nudge":
+            code, out = await ROBOT.nudge(payload)
+            return response(code, out)
+        if method == "GET" and path == "/nudge":
+            return response(200, ROBOT.last_nudge)
+        if method == "POST" and path == "/home":
+            code, out = await ROBOT.home()
+            return response(code, out)
         if method == "POST" and path == "/look":
             await ROBOT.look(float(payload.get("x", 0)), float(payload.get("y", 0)))
             return response(200, {"ok": True})

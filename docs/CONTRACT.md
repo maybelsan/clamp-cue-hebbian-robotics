@@ -119,3 +119,15 @@ Robot service (ROBOT) `POST /task {instruction}`: runs RUA's own agent loop (heb
 OpenAIRobotTools, model `gpt-6.1-terra`, cameras available on the target), speed-capped, one task at a
 time, cancels on `POST /stop`. Returns when the RUA task ends. Never moves toward a person's face;
 hand-offs go to a fixed HANDOFF spot on the table. `GET /task` → current task status.
+
+LIVE DRIVE (added 13:45 SGT): fast direct control while gpt-live watches CLAMP'S EYE (arm camera panel).
+- Tool `nudge({dx_mm, dy_mm, dz_mm, yaw_deg, grip: "open"|"close"|"none"})` → robot `POST /nudge`
+  (same body; `grip` omitted for none) → `{ok, run_id, accepted_ms, from_mm, target_mm, clamped, previous_nudge?}`.
+  User frame: +dx toward the user, +dy the user's left, +dz up (rotated by `GESTURE_PAN_OFFSET_DEG`;
+  `NUDGE_FRAME=base` for raw base frame). One small Cartesian move from the current tool pose, ≤ 50 mm per
+  axis, yaw ≤ 45°, reach-clamped (r 100–290 mm, z 15–260 mm), speed-capped (`NUDGE_MAX_JOINT_SPEED`,
+  0.8 rad/s). Returns at RUA acceptance, not at motion end; the next call reports `previous_nudge` outcome
+  (`GET /nudge` = last one). Latest call preempts. 409 while a task runs; 503 when the arm is offline.
+  Face-follow `/look` pauses for 15 s after a nudge.
+- Tool `go_home({})` → robot `POST /home` → resting pose (same as gestures' end pose).
+- Use `nudge` for "a bit left / up / grab it / let go"; `robot_task` only for full multi-step jobs.

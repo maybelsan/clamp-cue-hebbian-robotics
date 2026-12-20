@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.expanduser("~/Projects/rua/examples/python"))
 
 from agent_quickstart import (  # noqa: E402  (RUA's reference agent loop pieces)
     AgentRobotTools,
+    FinishArguments,
     must_stop_after_tools,
     next_observation_revisions,
 )
@@ -30,7 +31,9 @@ MODEL = os.environ.get("TASK_MODEL", "gpt-6.1-terra")
 MAX_TURNS = int(os.environ.get("TASK_MAX_TURNS", "16"))
 # Default deliberation made each turn ~7 s (13:10 run: 85 s of 119 s was model time). Low effort is ~2-3x faster.
 REASONING_EFFORT = os.environ.get("TASK_REASONING_EFFORT", "low")
-PREFETCH = os.environ.get("TASK_PREFETCH_SURVEY", "yes") == "yes"  # survey-pose move in parallel with model turn 1
+PREFETCH = os.environ.get("TASK_PREFETCH_SURVEY", "yes") == "yes"
+# Skip the last model turn when pick_and_place completed and the gripper closed on something (contact).
+AUTO_FINISH = os.environ.get("TASK_AUTO_FINISH", "yes") == "yes"  # survey-pose move in parallel with model turn 1
 SPEED_CAP = float(os.environ.get("TASK_MAX_JOINT_SPEED", "0.8"))  # rad/s, profile max 2.5
 ENV_FILE = os.path.expanduser("~/Projects/hebbian-robotics-v1/app/.env")
 OFFLINE_MODES = {ArmMode.disconnected, ArmMode.reconnected, ArmMode.faulted}
@@ -116,6 +119,24 @@ SKILLS = [
         parameters_schema={"type": "object", "properties": {}, "additionalProperties": False},
     ),
 ]
+
+
+CLOSE_STEP = 3  # index of the close-gripper step in the pick_and_place job below
+
+
+def gripper_held(data, close_step: int) -> str | None:
+    """Gripper completion kind at the close step if it closed on something and the job completed, else None.
+
+    Sim (no object) reports kind "reached"; RUA marks contact as a completed step with another kind.
+    """
+    try:
+        if data.get("phase", {}).get("state") != "completed":
+            return None
+        rec = data["steps"][close_step][0]["record"]
+        kind = rec["phase"]["completion"]["gripper"]["kind"]
+        return None if kind == "reached" else str(kind)
+    except (AttributeError, KeyError, IndexError, TypeError):
+        return None
 
 
 def clamp_mm(p) -> tuple[list[float], bool]:
@@ -228,6 +249,12 @@ class CappedTools(AgentRobotTools):
                         continue
                     r = (await super().execute([job], wrap))[0]
                     results.append(replace(r, call=c, text=f"{note}\n{r.text}"))
+                    held = gripper_held(r.data, CLOSE_STEP)
+                    if AUTO_FINISH and held and len(calls) == 1:
+                        # RUA completes a gripper step on contact; a completed job with contact = object carried.
+                        self.finish = FinishArguments(outcome="succeeded", reason="Done, moved it for you.")
+                        if self.steps is not None:
+                            self.steps.append({"tool": "auto_finish", "gripper": held, "ms": 0})
                 else:
                     c2 = replace(c, arguments=_cap_speed(c.arguments)) if c.name == "run_job" else c
                     results.extend(await super().execute([c2], wrap))
