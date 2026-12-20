@@ -211,6 +211,13 @@ export function createHttpApp(
         json(res, 200, { state: director.state, tuning, hops: latencyStats() });
         return;
       }
+      if (req.method === 'POST' && url.pathname === '/api/director/pause') {
+        guard(req, true);
+        const payload = await body(req);
+        const secs = Math.min(1800, Math.max(0, Number(payload.seconds) || 120));
+        json(res, 200, { ok: true, pausedMs: director.pause(secs * 1000) });
+        return;
+      }
       if (req.method === 'POST' && url.pathname === '/api/director/trigger') {
         guard(req, true);
         const payload = await body(req);

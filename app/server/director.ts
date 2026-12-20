@@ -430,6 +430,12 @@ export class Director {
     logEvent('help', { phase: 'begin', instruction, bark: bark?.text });
     return gen;
   }
+  // Operator pause: no roasts/gestures/nudges for `ms` (tasks still allowed).
+  pause(ms: number) {
+    this.helpUntil = Math.max(this.helpUntil, epoch() + ms);
+    logEvent('help', { phase: 'pause', ms });
+    return Math.round(this.helpUntil - epoch());
+  }
   isCurrentTask(gen: number) {
     return gen === this.taskGen;
   }
