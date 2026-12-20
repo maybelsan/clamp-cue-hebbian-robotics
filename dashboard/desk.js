@@ -165,17 +165,16 @@ function show(s) {
         camera: "Camera",
         rehearsal: "Table",
       }[e.source] || "Desk";
-    const action =
+    let action =
       {
         phone: "looked down",
         distracted_app: "video or app",
         back_to_work: "back at work",
-        seen:
-          "saw " +
-          (e.item_name === "UNKNOWN"
-            ? "an unclear label"
-            : e.item_name + " · " + e.location_note.toLowerCase()),
       }[e.action] || e.action;
+    if (e.action === "seen") {
+      action = e.item_name === "UNKNOWN" ? "unclear label" : "saw " + e.item_name;
+      if (e.location_note) action += " · " + e.location_note.toLowerCase();
+    }
     const li = node("li", "", "entry");
     const copy = node("div", "");
     copy.append(node("b", label + " · " + action), node("small", e.reason));
@@ -244,7 +243,9 @@ async function refresh() {
     el("link").textContent = "Local memory paused";
     el("dot").classList.remove("online");
     el("warning").textContent =
-      err.message + " Last known log shown. Reload to reconnect.";
+      err instanceof TypeError
+        ? "The desk could not refresh. Last known log shown. Reload to reconnect."
+        : err.message + " Last known log shown. Reload to reconnect.";
     el("title").textContent = "Checks paused.";
     el("explain").textContent = "Wait for local memory before continuing.";
     el("badge").textContent = "Offline";
