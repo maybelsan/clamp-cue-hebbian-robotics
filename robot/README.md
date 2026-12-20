@@ -2,6 +2,36 @@
 
 Contract section 1 (`docs/CONTRACT.md`): `127.0.0.1:8799`, HTTP/1.1 keep-alive, JSON.
 
+## Operator sign-in
+
+On the computer running the robot service, use a dedicated, trusted OS account for
+the service, app and optional panel. Before the first start, run these commands
+from the repository root in a private terminal.
+
+```sh
+python3 robot/controller_auth.py init
+python3 robot/controller_auth.py operator
+```
+
+The first command creates ~/.clamp-control/credentials.json once (directory 0700,
+file 0600). The second displays only the operator password. Sign in as
+`operator` at the exact loopback addresses for the console and panel, using a
+private browser window. Close all private windows when finished. Never paste
+the password or the file into chat or a URL. Keep the services on loopback.
+Anyone with access to this OS account can read the file. Use a dedicated laptop
+with no other untrusted users or processes. Do not put these ports behind a tunnel.
+
+Start the controller before any clients. Use `python3 robot/controller_auth.py health`
+to check it. Existing processes require a supervised restart before the changes
+take effect. Keep the independent physical stop accessible. All HTTP calls,
+including software stop, require authorization. To rotate, park and secure the arm,
+stop all services, move the old file into protected storage, initialize again,
+restart all clients and sign in again. Never rotate during an active run.
+
+Run `python robot/check_auth.py` with the RUA Python environment and installed app
+dependencies for isolated loopback tests. These use synthetic credentials and a
+stub motion handler. They do not enable hardware.
+
 ## Run
 
 ```sh

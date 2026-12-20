@@ -1,8 +1,20 @@
 // Robot service client (contract section 1). Keep-alive socket kept warm so a gesture
 // POST never pays a TCP handshake. Never throws; never awaited on the director hot path.
 import http from 'node:http';
+import { robotHeader } from './controllerAuth.ts';
 
 const base = new URL(process.env.ROBOT_URL || 'http://127.0.0.1:8799');
+if (
+  !['http://127.0.0.1:8799', 'http://127.0.0.1:8797', 'http://127.0.0.1:' + process.env.ROBOT_PORT].includes(
+    base.origin,
+  ) ||
+  base.username ||
+  base.password ||
+  base.search ||
+  base.hash ||
+  base.pathname !== '/'
+)
+  throw new Error('Expected the configured loopback robot service');
 const agent = new http.Agent({ keepAlive: true, keepAliveMsecs: 1000, maxSockets: 4, maxFreeSockets: 4 });
 const epoch = () => performance.timeOrigin + performance.now();
 
@@ -29,9 +41,12 @@ function request(
         path,
         method,
         agent,
-        headers: payload
-          ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }
-          : {},
+        headers: {
+          Authorization: robotHeader(),
+          ...(payload
+            ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }
+            : {}),
+        },
         timeout: timeoutMs,
       },
       (res) => {
@@ -130,6 +145,7 @@ export function cameraJpeg(timeoutMs = 1500): Promise<{ bytes: Buffer; frameAgeM
         path: '/camera.jpg',
         method: 'GET',
         agent: cameraAgent,
+        headers: { Authorization: robotHeader() },
         timeout: timeoutMs,
       },
       (res) => {
@@ -176,7 +192,11 @@ export function task(
         path: '/task',
         method: 'POST',
         agent: taskAgent,
-        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
+        headers: {
+          Authorization: robotHeader(),
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+        },
         timeout: timeoutMs,
       },
       (res) => {

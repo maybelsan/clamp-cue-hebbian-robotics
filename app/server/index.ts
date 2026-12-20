@@ -1,3 +1,4 @@
+import { robotHeader } from './controllerAuth.ts';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { resolve, extname } from 'node:path';
@@ -13,6 +14,7 @@ import { startRobotWarmup } from './robotClient.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const settings = settingsFromEnv();
+robotHeader(); // Check local credentials before signals or camera polling.
 const production = process.argv.includes('--production');
 // Barks pre-render + persona load start now and never block startup.
 loadSiblings();
@@ -98,7 +100,7 @@ if (!production) {
 }
 app.server.listen(settings.port, '127.0.0.1', () => {
   console.log(
-    `\nDesk Buddy → ${settings.origin}\nLocal only · ${settings.maxSessionSeconds}s session limit · ${settings.backendModel} backend · DEMO=${tuning.demo ? 1 : 0} · robot ${process.env.ROBOT_URL || 'http://127.0.0.1:8799'}\n${settings.apiKey ? 'Server API key configured.' : 'Set OPENAI_API_KEY in .env and restart to connect.'}\n`,
+    `\nDesk Buddy → ${settings.origin}\nLocal only · ${settings.maxSessionSeconds}s session limit · ${settings.backendModel} backend · DEMO=${tuning.demo ? 1 : 0} · robot ${new URL(process.env.ROBOT_URL || 'http://127.0.0.1:8799').origin}\n${settings.apiKey ? 'Server API key configured.' : 'Set OPENAI_API_KEY in .env and restart to connect.'}\n`,
   );
 });
 let stopping = false;

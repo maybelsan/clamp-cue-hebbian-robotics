@@ -211,18 +211,21 @@ def user_az_points(pan_offset_deg: float, ax: float = 38.8, radii=(160.0, 230.0)
 
 async def collect_service(args):
     import http.client
+    import controller_auth
 
     svc = http.client.HTTPConnection("127.0.0.1", args.port, timeout=10)
 
     def post(path, body):
-        svc.request("POST", path, body=json.dumps(body), headers={"Content-Type": "application/json"})
+        svc.request("POST", path, body=json.dumps(body), headers={**controller_auth.headers(), "Content-Type": "application/json"})
         r = svc.getresponse()
         return r.status, json.loads(r.read() or b"{}")
 
     def get(path):
-        svc.request("GET", path)
+        svc.request("GET", path, headers=controller_auth.headers())
         return json.loads(svc.getresponse().read() or b"{}")
 
+    if get("/health").get("target") != args.target:
+        raise RuntimeError("Controller unavailable or target mismatch")
     work = Path(args.workdir or tempfile.mkdtemp(prefix="overview-calib-"))
     work.mkdir(parents=True, exist_ok=True)
     if args.target == "cloud":

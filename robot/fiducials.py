@@ -750,8 +750,11 @@ def load_spots(src):
     if src.lstrip().startswith("{"):
         return json.loads(src)
     if src.startswith("http"):
-        with urllib.request.urlopen(src, timeout=5) as r:
-            return json.loads(r.read())
+        from controller_auth import local_request
+        status, data, _ = local_request(src)
+        if status != 200:
+            raise ValueError("Robot spots unavailable")
+        return json.loads(data)
     return json.loads(Path(src).read_text())
 
 

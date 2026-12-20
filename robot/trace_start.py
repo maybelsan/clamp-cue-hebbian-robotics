@@ -2,6 +2,7 @@
 
 import asyncio
 import http.client
+import controller_auth
 import json
 import math
 import sys
@@ -16,9 +17,11 @@ async def main():
         s0 = (await c.state()).arms[0]
         base_m, base_c = list(s0.measured_joints), list(s0.commanded_joints)
         conn = http.client.HTTPConnection("127.0.0.1", 8799)
-        conn.request("GET", "/health"); conn.getresponse().read()
+        conn.request("GET", "/health", headers=controller_auth.headers())
+        if json.loads(conn.getresponse().read()).get("target") != "sim":
+            raise RuntimeError("Trace requires simulator")
         t0 = time.time() * 1000
-        conn.request("POST", "/gesture", body=json.dumps({"name": name}), headers={"Content-Type": "application/json"})
+        conn.request("POST", "/gesture", body=json.dumps({"name": name}), headers={**controller_auth.headers(), "Content-Type": "application/json"})
         print(conn.getresponse().read().decode())
         t_end = time.time() + 0.6
         rows = []

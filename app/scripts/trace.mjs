@@ -143,7 +143,11 @@ stats.sort((a, b) => b.p50 - a.p50);
 let live = {};
 if (!flag("no-live")) {
   for (const [k, u] of [["director", "http://127.0.0.1:3000/api/latency"], ["robot", "http://127.0.0.1:8799/health"]]) {
-    try { live[k] = await (await fetch(u, { signal: AbortSignal.timeout(1500) })).json(); } catch { live[k] = null; }
+    try {
+      const auth = await import("../server/controllerAuth.ts");
+      const headers = { Authorization: k === "robot" ? auth.robotHeader() : auth.operatorHeader() };
+      live[k] = await (await fetch(u, { headers, redirect: "error", signal: AbortSignal.timeout(1500) })).json();
+    } catch { live[k] = null; }
   }
 }
 if (flag("json")) { console.log(JSON.stringify({ since: sinceStr, traces, stats, live, robotLogs: rlogs.length, robotLines: { accepted: acc.length, motion: mot.length } }, null, 1)); process.exit(0); }

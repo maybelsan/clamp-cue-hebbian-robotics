@@ -76,6 +76,8 @@ Prereqs once: `rua auth login` + `rua select 945a9ed8-bf27-4790-9c84-63fead891cc
 cd ~/Projects/_worktrees/hebbian-robotics-v1/mabel-med-safety-arm
 env -u SUPABASE_URL -u SUPABASE_KEY -u OPENAI_API_KEY uv run --frozen gatekeep-server   # :8080
 
+# First run only, from the repository root: python3 robot/controller_auth.py init
+# Private terminal: python3 robot/controller_auth.py operator (browser username operator)
 # 2. Robot service → REAL arm (a human must be at the arm)
 cd ~/Projects/hebbian-robotics-v1
 RUA_TARGET=cloud RUA_CLOUD_MOTION_SUPERVISED=yes RUA_CLOUD_AUTO_REENABLE=yes RUA_ARM=host11-robot2-arm1 \
@@ -94,7 +96,7 @@ cd app && npm run dev                                                           
 # 5. Optional click panel (also for OpenAI Skydive computer use): python3 robot/panel.py → http://127.0.0.1:8800
 ```
 
-Health checks: `curl :8799/health` (target, warm, armcam) · `rua state` (arm `holding`?) ·
+Health checks: `python3 robot/controller_auth.py health` (target, warm, armcam) · `rua state` (arm `holding`?) ·
 `GET :3000/api/latency` (hops) · `curl :8080/api/health`.
 
 ## Voice tools (gpt-live-1.2 → backend gpt-6.1-terra → app server)
@@ -187,7 +189,7 @@ flowchart LR
 
 Setup at the table: put 4 fiducials flat in the camera's view around the pick/handoff area as an IRREGULAR
 quadrilateral (not a rectangle). Then for each one, move the gripper tip over its centre and
-`curl -X POST 127.0.0.1:8799/teach -d '{"name":"C1"}'` (then C2, C3, C4). Check with:
+the signed-in panel's teach control for C1 (then C2, C3, C4). Check with:
 
 ```bash
 W="uv run --no-project --with opencv-contrib-python-headless --with numpy python"

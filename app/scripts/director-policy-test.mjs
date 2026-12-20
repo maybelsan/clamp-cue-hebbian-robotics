@@ -2,6 +2,7 @@
 // Barks need the manifest (not loaded here), so the gesture count stands in for "bark path".
 // Drives the real Director on a simulated clock; robot calls go to a dead port, session log off.
 process.env.BUDDY_SESSION_LOG = '0';
+process.env.ROBOT_PORT = '9';
 process.env.ROBOT_URL = 'http://127.0.0.1:9';
 process.env.BUDDY_GREET = '0';
 process.env.BUDDY_LOOK = '0';

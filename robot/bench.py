@@ -7,6 +7,7 @@ Never moves the cloud arm: --cloud-read only issues GET /state over one keep-ali
 """
 
 import http.client
+import controller_auth
 import json
 import os
 import statistics
@@ -27,7 +28,7 @@ class Conn:
     def req(self, method, path, body=None):
         data = json.dumps(body).encode() if body is not None else None
         t = time.perf_counter()
-        self.c.request(method, path, body=data, headers={"Content-Type": "application/json"})
+        self.c.request(method, path, body=data, headers={**controller_auth.headers(), "Content-Type": "application/json"})
         r = self.c.getresponse()
         out = json.loads(r.read())
         return r.status, out, (time.perf_counter() - t) * 1000
@@ -55,6 +56,8 @@ def pct(xs, p):
 def bench_sim(reps):
     conn = Conn()
     st, h, rtt = conn.req("GET", "/health")
+    if st != 200 or h.get("target") != "sim":
+        raise RuntimeError("Bench requires simulator")
     print("health", h, f"{rtt:.2f} ms")
     health_rtts = [conn.req("GET", "/health")[2] for _ in range(50)]
     print(f"service /health keep-alive RTT p50 {statistics.median(health_rtts):.2f} ms")

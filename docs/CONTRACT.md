@@ -17,6 +17,10 @@ user can talk back.
 
 ## 1. Robot service HTTP API (127.0.0.1:8799, HTTP/1.1 keep-alive, JSON)
 
+Every request requires the private controller Bearer credential, including health,
+camera and stop. Use the server-side robot client or Python controller_auth helpers.
+Browser requests go through the signed-in console or panel. See [operator setup](../robot/README.md#operator-sign-in).
+
 Target chosen at startup: `RUA_TARGET=sim` (default) or `cloud`.
 
 - `GET /health` → `{"ok":true,"target":"sim","warm":true,"gestures":["..."]}`

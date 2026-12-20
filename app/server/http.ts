@@ -1,3 +1,4 @@
+import { isOperator } from './controllerAuth.ts';
 import http from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -149,6 +150,11 @@ export function createHttpApp(
     res.setHeader('Cache-Control', 'no-store');
     try {
       guard(req);
+      if (!isOperator(req.headers.authorization)) {
+        res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Desk Buddy"' });
+        res.end('Operator sign-in required.');
+        return;
+      }
       const url = new URL(req.url || '/', settings.origin);
       if (req.method === 'GET' && url.pathname.startsWith('/barks/')) {
         const id = decodeURIComponent(url.pathname.slice('/barks/'.length));
@@ -500,6 +506,7 @@ export function createHttpApp(
     if (!req.url?.startsWith('/api/')) return;
     try {
       guard(req, true);
+      if (!isOperator(req.headers.authorization)) throw new Error('Operator required');
       const url = new URL(req.url, settings.origin);
       if (url.pathname === '/api/buddy' && !url.search) {
         buddySockets.handleUpgrade(req, socket, head, acceptBuddy);

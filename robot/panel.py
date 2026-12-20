@@ -8,8 +8,8 @@ so no CORS. Stdlib only. Every limit (reach, keep-out, speed, stop) is enforced 
 
 import json
 import os
-import urllib.error
-import urllib.request
+import secrets
+import controller_auth
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROBOT = os.environ.get("ROBOT_URL", "http://127.0.0.1:8799").rstrip("/")
@@ -70,39 +70,66 @@ class H(BaseHTTPRequestHandler):
         path = self.path[len("/api") :]
         body = None
         if method == "POST":
-            n = int(self.headers.get("Content-Length") or 0)
+            lengths = self.headers.get_all("Content-Length", [])
+            if len(lengths) != 1 or not lengths[0].isdecimal() or len(lengths[0]) > 5 or int(lengths[0]) > 65536:
+                return self.send_error(400)
+            n = int(lengths[0])
             body = self.rfile.read(n) if n else b"{}"
             try:
                 json.loads(body)
             except Exception:
                 return self._send(400, b'{"ok":false,"error":"bad json"}', "application/json")
-        req = urllib.request.Request(ROBOT + path, data=body, method=method, headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=120) as r:
-                return self._send(r.status, r.read(), r.headers.get("Content-Type", "application/json"))
-        except urllib.error.HTTPError as e:
-            return self._send(e.code, e.read(), "application/json")
-        except Exception as e:
-            return self._send(502, json.dumps({"ok": False, "error": str(e)[:200]}).encode(), "application/json")
+            status, data, mime = controller_auth.local_request(ROBOT + path, method, body, 120)
+            return self._send(status, data, mime)
+        except Exception:
+            return self._send(502, b'{"ok":false,"error":"Controller unavailable"}', "application/json")
+
+    def _authorized(self):
+        host = f"127.0.0.1:{self.server.server_port}"
+        origins = self.headers.get_all("Origin", [])
+        if (self.headers.get_all("Host") != [host] or
+                ((origins or self.command == "POST") and origins != ["http://" + host]) or
+                self.headers.get("Sec-Fetch-Site", "none") not in ("none", "same-origin") or
+                "Transfer-Encoding" in self.headers):
+            self.send_error(403)
+            return False
+        values = self.headers.get_all("Authorization", [])
+        if len(values) != 1 or not secrets.compare_digest(
+                values[0].encode("latin-1"), controller_auth.operator_header().encode()):
+            self.send_response(401)
+            self.send_header("Content-Length", "0")
+            self.send_header("WWW-Authenticate", 'Basic realm="Clamp panel"')
+            self.end_headers()
+            return False
+        return True
 
     def _send(self, code, data, ctype):
         self.send_response(code)
+        self.send_header("Content-Length", str(len(data)))
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.end_headers()
         self.wfile.write(data)
 
     def do_GET(self):
+        if not self._authorized():
+            return
         if self.path.startswith("/api/"):
             return self._proxy("GET")
         self._send(200, PAGE.encode(), "text/html; charset=utf-8")
 
     def do_POST(self):
+        if not self._authorized():
+            return
         if self.path.startswith("/api/"):
             return self._proxy("POST")
         self._send(404, b"not found", "text/plain")
 
 
 if __name__ == "__main__":
-    print(f"Clamp panel on http://127.0.0.1:{PORT} -> {ROBOT}")
+    controller_auth.credentials()
+    print(f"Clamp panel on http://127.0.0.1:{PORT}")
     ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()

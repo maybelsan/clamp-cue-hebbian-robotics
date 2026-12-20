@@ -45,6 +45,7 @@ from hebbian_rua.client.contract.server_api import (  # noqa: E402
 )
 from hebbian_rua.client.contract.server_api import ApproachDirection, GraspOrientation  # noqa: E402
 
+import controller_auth
 import keepout  # noqa: E402
 from gestures import GESTURES, HOME, look_pose  # noqa: E402
 
@@ -873,27 +874,25 @@ def jpeg_response() -> bytes:
     age = (time.time() - cam.t_frame) * 1000
     head = (
         f"HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: {len(cam.jpeg)}\r\n"
-        f"Cache-Control: no-store\r\nX-Frame-Age-Ms: {age:.0f}\r\nAccess-Control-Allow-Origin: *\r\n"
-        "Access-Control-Expose-Headers: X-Frame-Age-Ms\r\nConnection: keep-alive\r\n\r\n"
+        f"Cache-Control: no-store\r\nX-Frame-Age-Ms: {age:.0f}\r\n"
+        "Connection: keep-alive\r\n\r\n"
     )
     return head.encode() + cam.jpeg
 
 
 def response(status: int, body: dict) -> bytes:
     data = json.dumps(body).encode()
-    reason = {200: "OK", 400: "Bad Request", 404: "Not Found", 500: "Internal Server Error", 409: "Conflict", 503: "Service Unavailable"}[status]
+    reason = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 500: "Internal Server Error", 409: "Conflict", 503: "Service Unavailable"}[status]
     head = (
         f"HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {len(data)}\r\n"
-        "Connection: keep-alive\r\nAccess-Control-Allow-Origin: *\r\n"
-        "Access-Control-Allow-Headers: content-type\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\n\r\n"
+        "Connection: keep-alive\r\n"
+        "\r\n"
     )
     return head.encode() + data
 
 
 async def route(method: str, path: str, body: bytes) -> bytes:
     path = path.split("?", 1)[0]
-    if method == "OPTIONS":
-        return response(200, {"ok": True})
     if method == "GET" and path == "/health":
         return response(200, {"ok": True, "target": TARGET, "warm": ROBOT.warm, "gestures": list(GESTURES), "armcam": ARMCAM_LOOP.stats(), "arm": ROBOT.arm_health})
     if method == "GET" and path == "/camera.jpg":
@@ -952,25 +951,23 @@ async def route(method: str, path: str, body: bytes) -> bytes:
     return response(404, {"ok": False, "error": "not found"})
 
 
-async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, token: str):
     sock = writer.get_extra_info("socket")
     if sock is not None:
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     try:
         while True:
-            head = await reader.readuntil(b"\r\n\r\n")
-            lines = head.decode("latin-1").split("\r\n")
-            method, path, _ = lines[0].split(" ", 2)
-            length = 0
-            close = False
-            for ln in lines[1:]:
-                k, _, v = ln.partition(":")
-                k = k.strip().lower()
-                if k == "content-length":
-                    length = int(v.strip())
-                elif k == "connection" and v.strip().lower() == "close":
-                    close = True
-            body = await reader.readexactly(length) if length else b""
+            try:
+                async with asyncio.timeout(10):
+                    head = await reader.readuntil(b"\r\n\r\n")
+                    method, path, length, close = controller_auth.validate(
+                        head, writer.get_extra_info("sockname")[1], token)
+                    body = await reader.readexactly(length)
+            except (ValueError, PermissionError, asyncio.LimitOverrunError, TimeoutError):
+                writer.write(response(403, {"ok": False, "error": "request denied"}).replace(
+                    b"Connection: keep-alive", b"Connection: close"))
+                await writer.drain()
+                break
             writer.write(await route(method, path, body))
             await writer.drain()
             if close:
@@ -982,7 +979,8 @@ async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
 
 
 async def main():
-    server = await asyncio.start_server(handle, "127.0.0.1", PORT)
+    token = controller_auth.credentials()["robot"]
+    server = await asyncio.start_server(lambda r, w: handle(r, w, token), "127.0.0.1", PORT, limit=16384)
     log.info("listening on 127.0.0.1:%d target=%s (warming)", PORT, TARGET)
     asyncio.create_task(ARMCAM_LOOP.run())
     await ROBOT.start()
