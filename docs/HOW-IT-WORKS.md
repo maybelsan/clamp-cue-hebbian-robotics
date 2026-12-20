@@ -1,4 +1,4 @@
-# Clamp — how it works (current, 2026-12-20 12:50 SGT)
+# Clamp — how it works (current, 2026-12-20 13:15 SGT)
 
 Clamp is a desk-companion robot: an SO-101 arm that watches you work, roasts you in Singlish when you
 slack off, and does what you ask by voice (water, medication props, general tasks). One personality,
@@ -50,7 +50,7 @@ flowchart LR
 3. gpt-live speaks a specific roast ~1–2 s later, escalating per slip (gentle → sarcastic → meltdown →
    incident report). Repeats at most every 30 s. You can talk back.
 
-## What happens when you ask for something (HELP) — being built 12:42–13:05
+## What happens when you ask for something (HELP) — live since 13:00 on the real arm
 
 1. You say "Clamp, pass me box A" / "remind me to drink water".
 2. gpt-live calls a tool: `robot_task`, `log_taken` or `set_reminder` (contract §6).
@@ -79,10 +79,14 @@ env -u SUPABASE_URL -u SUPABASE_KEY -u OPENAI_API_KEY uv run --frozen gatekeep-s
 
 # 2. Robot service → REAL arm (a human must be at the arm)
 cd ~/Projects/hebbian-robotics-v1
-RUA_TARGET=cloud RUA_CLOUD_MOTION_SUPERVISED=yes RUA_ARM=host11-robot2-arm1 \
-GESTURE_PAN_OFFSET_DEG=-48 GESTURE_SPEED_SCALE=0.35 GESTURE_DENY=table_slap ARMCAM=cloud \
+RUA_TARGET=cloud RUA_CLOUD_MOTION_SUPERVISED=yes RUA_CLOUD_AUTO_REENABLE=yes RUA_ARM=host11-robot2-arm1 \
+GESTURE_PAN_OFFSET_DEG=-48 GESTURE_SPEED_SCALE=0.6 GESTURE_DENY=table_slap \
+TASK_MAX_JOINT_SPEED=0.8 TASK_REASONING_EFFORT=none TASK_MAX_TURNS=16 \
+TASK_CAMERAS=host10_arm12_wrist,table_overhead ARMCAM=cloud \
 uv run --project ~/Projects/rua --locked python robot/service.py                         # :8799
-#    Sim instead: ./sim/start-server.sh ; ./sim/start-mujoco.sh ; then run robot/service.py with no env
+#    Sim instead: ./sim/start-server.sh ; ./sim/start-mujoco.sh ;
+#    ROBOT_PORT=8797 ARMCAM=off uv run --project ~/Projects/rua --locked python robot/service.py
+#    and start the app with ROBOT_URL=http://127.0.0.1:8797 ; watch it in the RUA viewer (:8793)
 
 # 3. App
 cd app && npm run dev                                                                      # :3000
@@ -93,11 +97,25 @@ cd app && npm run dev                                                           
 Health checks: `curl :8799/health` (target, warm, armcam) · `rua state` (arm `holding`?) ·
 `GET :3000/api/latency` (hops) · `curl :8080/api/health`.
 
-## Known issues (12:50)
+## Voice tools (gpt-live-1.2 → backend gpt-6.1-terra → app server)
 
-- **Shared Pi controller drops** (11:02, 11:43, 11:55, 12:24, 12:39). The arm returns **disabled**, so
-  gestures fail silently. Fix now: `rua connect && rua enable host11-robot2-arm1 --expected-revision host11-robot2-arm1=<rev>`.
-  Auto re-enable (supervised) is being added to the robot service.
+| Tool | What | Speed |
+| --- | --- | --- |
+| `gesture {name}` | wave, nod_yes, shake_no, point_at_user, celebrate, look_around, sigh_droop, menacing_lean, idle_breathe | instant (~0.1 s accept, ~0.4 s motion) |
+| `robot_task {instruction, item}` | object tasks via RUA's agent loop; meds → Mabel's auditor first (fail closed) | 25–120 s (see docs/RESEARCH.md) |
+| `stop_robot {}` | stop now; also fired by the server itself on "stop/berhenti/freeze/cancel/enough" during a task | ~0.1–0.7 s |
+| `log_taken {item}` / `set_reminder {kind, minutes}` | Mabel log / water·medication·stretch reminders | — |
+
+Operator pause (no roasts/gestures, tasks still OK): `curl -X POST -H 'Origin: http://127.0.0.1:3000' -H 'Content-Type: application/json' -d '{"seconds":180}' http://127.0.0.1:3000/api/director/pause`
+
+## Known issues (13:15)
+
+- **Arm went limp (all 6 motors lost torque)** → interlock `recovery_approval_required`; RUA blocks motion.
+  Check the 12 V supply, support the arm, then `rua approve-recovery host11-robot2-arm1` (or viewer button).
+- **Shared Pi controller drops** (6× by 12:46). The robot service now re-enables the arm after a drop
+  (`RUA_CLOUD_AUTO_REENABLE=yes`); manual fallback: `rua connect && rua enable host11-robot2-arm1 --expected-revision host11-robot2-arm1=<rev>`.
+- **Task agent is slow** (13:10 cup run 119 s). Live mitigation: reasoning `none`, fewer bigger moves.
+  Pick-and-place skill in progress. Details + numbers: `docs/RESEARCH.md`.
 - **Wrist camera** (`host10_*`, on the other team's host) drops in and out; the panel shows "arm cam offline".
 - `table_slap` is off until the real table height is checked; face-follow off (`BUDDY_LOOK=0`).
 - Disabling the arm drives it to an unknown rest pose: support the arm first.
@@ -106,4 +124,8 @@ Health checks: `curl :8799/health` (target, warm, armcam) · `rua state` (arm `h
 ## Tuning (app/.env, restart app)
 
 `DEMO=1` short thresholds · `BUDDY_EXIT_MS=1500` · `BUDDY_SLEEPY_IDLE_S=90` · `BUDDY_RENAG_MS=30000` ·
-`BUDDY_SPEECH_EAGERNESS=medium` · `BUDDY_LOOK=0`. Robot: `GESTURE_SPEED_SCALE`, `GESTURE_PAN_OFFSET_DEG`, `GESTURE_DENY`.
+`BUDDY_SPEECH_EAGERNESS=medium` · `BUDDY_LOOK=0`. Robot: `GESTURE_SPEED_SCALE`, `GESTURE_PAN_OFFSET_DEG`, `GESTURE_DENY`,
+`TASK_REASONING_EFFORT` (none/low/medium), `TASK_MAX_TURNS`, `TASK_MAX_JOINT_SPEED`, `TASK_CAMERAS`, `TASK_HANDOFF_XYZ`.
+
+See also: `docs/RESEARCH.md` (all measured facts), `docs/LATENCY.md` (latency budget + 10× plan),
+`docs/CONTRACT.md` (interfaces), `docs/team/` (coordination).

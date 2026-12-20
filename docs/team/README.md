@@ -41,7 +41,7 @@ GitHub link. Finals 18:00 (3 min pitch + 2 min Q&A). Video recording starts by ~
 | Persona prompt + pre-rendered barks (TTS) | felix (agent PERSONA) | felix/desk-buddy | done | contract §3, §4 |
 | Latency research (OpenAI Live, RUA, network) | felix (agent RESEARCH) | — | done | findings → DECISIONS.md |
 | Gesture tuning on the real cloud arm | felix | felix/desk-buddy | done 12:36 (35% speed, pan -48°) | table_slap off; Pi dropouts re-disable arm |
-| HELP mode: voice → RUA agent tasks, Mabel safety gate, reminders | felix (agents ROBOT/DIRECTOR/PERSONA) | felix/desk-buddy | in progress | contract §6 |
+| HELP mode: voice → RUA agent tasks, Mabel safety gate, reminders | felix (agents ROBOT/DIRECTOR/PERSONA) | felix/desk-buddy | live on real arm 13:00; speeding up | contract §6; pick_and_place skill in progress |
 | DéjàUndo safety + memory (auditor :8080) | mabel | mabel/med-safety-arm | in progress | Clamp calls /api/simulate for meds |
 | Demo script + 1-min video + posts | unclaimed | | todo | start by 15:30 |
 | Pitch deck / 3-min pitch | unclaimed | | todo | |
