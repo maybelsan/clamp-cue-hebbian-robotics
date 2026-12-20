@@ -13,6 +13,15 @@ from psycopg.types.json import Jsonb
 HERE = Path(__file__).resolve().parent
 SG = ZoneInfo("Asia/Singapore")
 DATABASE = "postgres"
+# Same item names and summary prefix as Desk Buddy's app/server/memory.ts.
+# Write only a safe category plus our decision. Never copy title or spoken detail.
+CLAMP_ITEMS = {
+    "phone": "PHONE",
+    "distracted_app": "SCREEN",
+    "away": "DESK",
+    "sleepy": "USER",
+    "back_to_work": "USER",
+}
 RULES = {
     "plan": ("A is the morning prop. Confirm once per round.", "A", 1),
     "restricted": ("Never deliver X.", "X", 0),
@@ -134,7 +143,13 @@ def snapshot():
                   where e.desk_round=%s order by e.created_at desc limit 30""",
             (row["id"],),
         ).fetchall()
+        today = c.execute("""select action, count(*) as total from episodic_memory
+                  where source='buddy' and summary like '[Clamp]%'
+                    and created_at >= (date_trunc('day', now() at time zone 'Asia/Singapore')
+                                      at time zone 'Asia/Singapore')
+                  group by action""").fetchall()
         return dict(
+            clamp_today={e["action"]: e["total"] for e in today},
             round=str(row["id"]),
             started=row["started_at"],
             pending=row["pending"],
@@ -360,6 +375,12 @@ def transact(source, command, request, expected, observed_ms=None):
         verdict, reason, gesture = result
         action = "confirmed" if verdict == "CONFIRMED" else command["kind"]
         item = command.get("item", "DESK")
+        summary = reason
+        location = command.get("zone")
+        if source == "buddy":
+            item = CLAMP_ITEMS[action]
+            location = "ACTIVE"
+            summary = f"[Clamp] {action} · {verdict}"
         c.execute(
             """insert into episodic_memory(id,created_at,desk_round,request_id,source,
                   item_name,action,location_note,summary,request_body,refers_to)
@@ -372,8 +393,8 @@ def transact(source, command, request, expected, observed_ms=None):
                 source,
                 item,
                 action,
-                command.get("zone"),
-                reason,
+                location,
+                summary,
                 Jsonb(command),
                 command.get("observation"),
             ),

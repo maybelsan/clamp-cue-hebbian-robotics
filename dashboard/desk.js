@@ -135,6 +135,10 @@ function show(s) {
     : s.watch
       ? "Local app detection on. Only categories enter the log."
       : "Try a laptop signal. Desk Buddy returns to work automatically after five seconds.";
+  const count = s.clamp_today.distracted_app || 0;
+  el("today").textContent = count
+    ? `Today · ${count} distracting app signal${count === 1 ? "" : "s"} across rehearsals`
+    : "";
   if (!changed) return;
   lastSeen = latest?.id;
   const top = s.events.find((e) => e.verdict !== "QUIET");

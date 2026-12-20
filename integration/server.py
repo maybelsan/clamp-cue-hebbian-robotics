@@ -14,7 +14,7 @@ import sensors
 from arm import SimArm
 from memory import HERE, Conflict, Invalid
 
-DESK = ("phone", "distracted_app", "back_to_work", "away", "sleepy")
+DESK = tuple(memory.CLAMP_ITEMS)
 LOCAL = "127.0.0.1"
 
 

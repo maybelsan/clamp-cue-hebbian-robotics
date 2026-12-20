@@ -173,6 +173,28 @@ class Contract(unittest.TestCase):
                 done.set()
                 ws.shutdown()
 
+    def test_clamp_memory_and_daily_count(self):
+        initial = self.state()["clamp_today"].get("distracted_app", 0)
+        req = new_id()
+        d = self.desk_packet(request=req)
+        self.assertTrue(self.desk_packet(request=req)["replayed"])
+        row = self.db.execute(
+            "select item_name,action,summary,location_note from episodic_memory where id=%s",
+            (d["id"],),
+        ).fetchone()
+        self.assertEqual(
+            row,
+            ("SCREEN", "distracted_app", "[Clamp] distracted_app · QUIET", "ACTIVE"),
+        )
+        self.post("round")
+        self.assertFalse(self.state()["events"])
+        self.assertEqual(self.state()["clamp_today"]["distracted_app"], initial + 1)
+        self.db.execute(
+            "update episodic_memory set created_at=now()-interval '25 hours' where id=%s",
+            (d["id"],),
+        )
+        self.assertEqual(self.state()["clamp_today"].get("distracted_app", 0), initial)
+
     def test_felix_interruption(self):
         self.post("intent", text="Focus for 25 minutes")
         a = self.seen()

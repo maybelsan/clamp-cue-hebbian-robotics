@@ -19,6 +19,8 @@ Object.assign(process.env, {
 });
 // Director can print window titles. Never forward these to the parent process.
 console.log = () => {};
+const { memoryEnabled } = await import("./.local/app/server/memory.ts");
+if (memoryEnabled) throw Error("Direct cloud writes must be disabled");
 const { Director } = await import("./.local/app/server/director.ts");
 const allowed = new Set([
   "phone",
